@@ -1,21 +1,21 @@
 package tw.nekomimi.nekogram.translator;
 
-import com.google.net.cronet.okhttptransport.CronetCallFactory;
+import com.google.net.cronet.okhttptransport.CronetInterceptor;
 
+import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.Components.TranslateAlert2;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
+import app.nekogram.translator.AndroidTranslatorConfig;
 import app.nekogram.translator.BaiduTranslator;
 import app.nekogram.translator.BaseTranslator;
 import app.nekogram.translator.DeepLTranslator;
@@ -24,15 +24,12 @@ import app.nekogram.translator.LingoTranslator;
 import app.nekogram.translator.MicrosoftTranslator;
 import app.nekogram.translator.SogouTranslator;
 import app.nekogram.translator.TranSmartTranslator;
-import app.nekogram.translator.TranslatorConfig;
 import app.nekogram.translator.YandexTranslator;
 import app.nekogram.translator.YouDaoTranslator;
-import okhttp3.Call;
 import okhttp3.OkHttpClient;
-import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.helpers.CronetHelper;
 import tw.nekomimi.nekogram.translator.deepl.DeepLOAuth;
-import tw.nekomimi.nekogram.translator.html.HTMLKeeper;
+import tw.nekomimi.nekogram.translator.html.TranslationEntities;
 
 public class TextWithEntitiesTranslator implements Translator.ITranslator {
 
@@ -41,69 +38,74 @@ public class TextWithEntitiesTranslator implements Translator.ITranslator {
 
     public static TextWithEntitiesTranslator of(String type) {
         if (!configuredCallFactory) {
-            TranslatorConfig.setCallFactory(buildCallFactory());
+            AndroidTranslatorConfig.setOkhttpClient(buildClient());
             configuredCallFactory = true;
         }
         return wrappedTranslators.computeIfAbsent(type, type1 -> {
             var translator = switch (type1) {
-                case Translator.PROVIDER_YANDEX -> YandexTranslator.getInstance();
-                case Translator.PROVIDER_LINGO -> LingoTranslator.getInstance();
-                case Translator.PROVIDER_DEEPL -> DeepLTranslator.getInstance();
-                case Translator.PROVIDER_MICROSOFT -> MicrosoftTranslator.getInstance();
-                case Translator.PROVIDER_YOUDAO -> YouDaoTranslator.getInstance();
-                case Translator.PROVIDER_BAIDU -> BaiduTranslator.getInstance();
-                case Translator.PROVIDER_SOGOU -> SogouTranslator.getInstance();
-                case Translator.PROVIDER_TENCENT -> TranSmartTranslator.getInstance();
-                default -> GoogleAppTranslator.getInstance();
+                case Translator.PROVIDER_YANDEX -> YandexTranslator.INSTANCE;
+                case Translator.PROVIDER_LINGO -> LingoTranslator.INSTANCE;
+                case Translator.PROVIDER_DEEPL -> DeepLTranslator.INSTANCE;
+                case Translator.PROVIDER_MICROSOFT -> MicrosoftTranslator.INSTANCE;
+                case Translator.PROVIDER_YOUDAO -> YouDaoTranslator.INSTANCE;
+                case Translator.PROVIDER_BAIDU -> BaiduTranslator.INSTANCE;
+                case Translator.PROVIDER_SOGOU -> SogouTranslator.INSTANCE;
+                case Translator.PROVIDER_TENCENT -> TranSmartTranslator.INSTANCE;
+                default -> GoogleAppTranslator.INSTANCE;
             };
             return new TextWithEntitiesTranslator(translator);
         });
     }
 
-    private static Call.Factory buildCallFactory() {
+    private static OkHttpClient buildClient() {
+        var builder = new OkHttpClient.Builder();
+        builder.connectTimeout(120, TimeUnit.SECONDS);
+        builder.readTimeout(120, TimeUnit.SECONDS);
+        builder.writeTimeout(120, TimeUnit.SECONDS);
         if (CronetHelper.isAvailable()) {
-            var builder = CronetCallFactory.newBuilder(CronetHelper.getEngine());
-            builder.setCallTimeoutMillis(120 * 1000);
-            builder.setReadTimeoutMillis(120 * 1000);
-            builder.setWriteTimeoutMillis(120 * 1000);
-            return builder.build();
-        } else {
-            var builder = new OkHttpClient.Builder();
-            builder.connectTimeout(120, TimeUnit.SECONDS);
-            builder.readTimeout(120, TimeUnit.SECONDS);
-            builder.writeTimeout(120, TimeUnit.SECONDS);
-            return builder.build();
+            builder.addInterceptor(CronetInterceptor.newBuilder(CronetHelper.getEngine()).build());
         }
+        return builder.build();
     }
 
     private final BaseTranslator translator;
+    private final boolean isGoogle;
+    private final boolean isDeepL;
+    private final boolean supportHTML;
 
     private TextWithEntitiesTranslator(BaseTranslator translator) {
         this.translator = translator;
+        isGoogle = translator instanceof GoogleAppTranslator;
+        isDeepL = translator instanceof DeepLTranslator;
+        supportHTML = !(translator instanceof SogouTranslator);
     }
 
     @Override
     public Translator.TranslationResult translate(TLRPC.TL_textWithEntities query, String fl, String tl) throws Exception {
-        if (translator instanceof DeepLTranslator) {
+        if (isDeepL) {
             DeepLOAuth.configureAccessToken();
         }
-        if (NekoConfig.keepFormatting) {
-            var html = HTMLKeeper.entitiesToHtml(query.text, query.entities, false);
-            var result = translator.translate(html, null, tl);
-            String translated = result.getTranslation();
+        if (supportHTML) {
+            var format = isGoogle ? TranslationEntities.Format.BARE : TranslationEntities.Format.ID;
+            var html = TranslationEntities.encode(query, format);
+            var result = translator.translateSync(html, null, tl);
+            var textAndEntitiesTranslated = TranslationEntities.decode(query, result.getTranslation(), format);
             if (sameLanguage(result.getSourceLanguage(), tl)) {
-                translated = translateMixed(html, tl, true);
+                var mixed = translateMixed(query, tl, format);
+                if (mixed != null) {
+                    textAndEntitiesTranslated = mixed;
+                }
             }
-            var textAndEntitiesTranslated = HTMLKeeper.htmlToEntities(translated, query.entities, false);
-            return Translator.TranslationResult.of(
-                    TranslateAlert2.preprocess(query, textAndEntitiesTranslated),
-                    result.getSourceLanguage()
-            );
+            return Translator.TranslationResult.of(textAndEntitiesTranslated, result.getSourceLanguage());
         } else {
-            var result = translator.translate(query.text, null, tl);
+            var result = translator.translateSync(query.text, null, tl);
             String translated = result.getTranslation();
             if (sameLanguage(result.getSourceLanguage(), tl)) {
-                translated = translateMixed(query.text, tl, false);
+                var plain = Translator.textWithEntities(query.text, null);
+                var mixed = translateMixed(plain, tl, null);
+                if (mixed != null) {
+                    translated = mixed.text;
+                }
             }
             return Translator.TranslationResult.of(
                     Translator.textWithEntities(translated, null)
@@ -113,9 +115,9 @@ public class TextWithEntitiesTranslator implements Translator.ITranslator {
 
     // Smart boost: mixed-language messages. When the whole message is detected as the
     // target language, the engine returns it unchanged and foreign paragraphs stay
-    // untranslated. Translate it line group by line group instead, keeping groups that
-    // are already in the target language, code blocks and bare links as they are.
-    private static final Pattern TAG = Pattern.compile("<(/?)([a-zA-Z][a-zA-Z0-9\\-]*)[^>]*?(/?)>");
+    // untranslated. Translate it line by line instead (cut only where no entity spans the
+    // line break), keeping lines that are already in the target language, code blocks
+    // and bare links as they are.
     private static final Pattern ONLY_LINKS = Pattern.compile("^\\s*(https?://\\S+\\s*)+$");
     private static final Pattern HAS_LETTER = Pattern.compile("\\p{L}{2,}");
     private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
@@ -129,59 +131,79 @@ public class TextWithEntitiesTranslator implements Translator.ITranslator {
         return x.equals(y);
     }
 
-    private static String stripTags(String s) {
-        return TAG.matcher(s).replaceAll("");
-    }
-
-    private String translateMixed(String text, String tl, boolean html) throws Exception {
-        String[] lines = text.split("\n", -1);
-        List<String> groups = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        int depth = 0;
-        for (int k = 0; k < lines.length; k++) {
-            if (cur.length() > 0) cur.append('\n');
-            cur.append(lines[k]);
-            if (html) {
-                Matcher m = TAG.matcher(lines[k]);
-                while (m.find()) {
-                    if (!m.group(3).isEmpty() || m.group(2).equalsIgnoreCase("br")) continue;
-                    depth += m.group(1).isEmpty() ? 1 : -1;
-                }
-            }
-            if (depth <= 0 || k == lines.length - 1) {
-                groups.add(cur.toString());
-                cur.setLength(0);
-                depth = 0;
+    private static TLRPC.TL_textWithEntities slice(TLRPC.TL_textWithEntities source, int start, int end) {
+        TLRPC.TL_textWithEntities part = new TLRPC.TL_textWithEntities();
+        part.text = source.text.substring(start, end);
+        if (source.entities != null) {
+            for (TLRPC.MessageEntity entity : source.entities) {
+                if (entity.offset < start || entity.offset + entity.length > end) continue;
+                TLRPC.MessageEntity copy = TLObject.deepCopy(entity, TLRPC.MessageEntity::TLdeserialize);
+                copy.offset -= start;
+                part.entities.add(copy);
             }
         }
-        List<Future<String>> futures = new ArrayList<>();
-        for (String g : groups) {
-            String plain = html ? stripTags(g) : g;
-            boolean skip = !HAS_LETTER.matcher(plain).find()
-                    || ONLY_LINKS.matcher(plain).matches()
-                    || (html && g.contains("<tg-pre"));
+        return part;
+    }
+
+    private static boolean spansCut(TLRPC.TL_textWithEntities source, int cut) {
+        if (source.entities == null) return false;
+        for (TLRPC.MessageEntity e : source.entities) {
+            if (e.offset <= cut && cut < e.offset + e.length) return true;
+        }
+        return false;
+    }
+
+    /** @param format null: plain text (no entities kept). Returns null when there is nothing to split. */
+    private TLRPC.TL_textWithEntities translateMixed(TLRPC.TL_textWithEntities query, String tl, TranslationEntities.Format format) throws Exception {
+        String text = query.text;
+        if (text == null || text.indexOf('\n') < 0) return null;
+        List<TLRPC.TL_textWithEntities> groups = new ArrayList<>();
+        int start = 0;
+        for (int i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+            if (spansCut(query, i)) continue;
+            groups.add(slice(query, start, i));
+            start = i + 1;
+        }
+        groups.add(slice(query, start, text.length()));
+        if (groups.size() < 2) return null;
+
+        List<Future<TLRPC.TL_textWithEntities>> futures = new ArrayList<>();
+        for (TLRPC.TL_textWithEntities g : groups) {
+            boolean skip = !HAS_LETTER.matcher(g.text).find()
+                    || ONLY_LINKS.matcher(g.text).matches();
+            if (!skip) {
+                for (TLRPC.MessageEntity e : g.entities) {
+                    if (e instanceof TLRPC.TL_messageEntityPre) {
+                        skip = true;
+                        break;
+                    }
+                }
+            }
             if (skip) {
                 futures.add(null);
                 continue;
             }
             futures.add(POOL.submit(() -> {
                 try {
-                    var r = translator.translate(g, null, tl);
+                    String input = format == null ? g.text : TranslationEntities.encode(g, format);
+                    var r = translator.translateSync(input, null, tl);
                     if (sameLanguage(r.getSourceLanguage(), tl)) return g;
-                    return r.getTranslation();
+                    String out = r.getTranslation();
+                    if (out == null) return g;
+                    out = out.replaceAll("[\\r\\n]+$", "");
+                    return format == null ? Translator.textWithEntities(out, null) : TranslationEntities.decode(g, out, format);
                 } catch (Exception e) {
                     return g;
                 }
             }));
         }
-        StringBuilder out = new StringBuilder();
+        TLRPC.TL_textWithEntities[] parts = new TLRPC.TL_textWithEntities[groups.size()];
         for (int k = 0; k < groups.size(); k++) {
-            if (k > 0) out.append('\n');
-            Future<String> f = futures.get(k);
-            String t = f == null ? groups.get(k) : f.get(60, TimeUnit.SECONDS);
-            out.append(t != null ? t.replaceAll("[\\r\\n]+$", "") : groups.get(k));
+            Future<TLRPC.TL_textWithEntities> f = futures.get(k);
+            TLRPC.TL_textWithEntities t = f == null ? null : f.get(60, TimeUnit.SECONDS);
+            parts[k] = t != null ? t : groups.get(k);
         }
-        return out.toString();
+        return TranslationEntities.join(parts);
     }
 
     @Override

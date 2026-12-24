@@ -78,15 +78,21 @@ public final class NekoGlass {
      */
     @RequiresApi(api = 33)
     public static void setOpticsUniforms(RuntimeShader shader, float width, float height, boolean dialog, boolean dark) {
+        setOpticsUniforms(shader, width, height, dialog, dark, 1f);
+    }
+
+    /** {@code nodeScale}: pixels of a downsampled render node per pixel of the screen (1 / downsample). */
+    @RequiresApi(api = 33)
+    public static void setOpticsUniforms(RuntimeShader shader, float width, float height, boolean dialog, boolean dark, float nodeScale) {
         final float min = Math.max(1f, Math.min(width, height));
         final float scale = Math.max(0.25f, Math.min(1f, min / dp(64)));
         final float lensHeight = Math.min((dialog ? dp(48) : dp(40)) * scale, min * 0.5f);
         final float lensAmount = (dialog ? dp(28) : dp(40)) * scale;
-        shader.setFloatUniform("lens_height", lensHeight);
-        shader.setFloatUniform("lens_amount", lensAmount);
+        shader.setFloatUniform("lens_height", lensHeight * nodeScale);
+        shader.setFloatUniform("lens_amount", lensAmount * nodeScale);
         shader.setFloatUniform("vibrancy", 1.5f);
         shader.setFloatUniform("highlight", dark ? 0.30f : 0.55f);
-        shader.setFloatUniform("rim_width", dpf2(1.33f));
+        shader.setFloatUniform("rim_width", dpf2(1.33f) * nodeScale);
     }
 
     /** Native cross-window blur for dialog windows (bottom sheets). */
