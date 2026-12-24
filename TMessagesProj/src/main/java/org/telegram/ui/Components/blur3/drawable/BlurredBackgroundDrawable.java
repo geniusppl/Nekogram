@@ -739,6 +739,19 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     /* Liquid glass and the glass settings */
 
+    /** Liquid Glass UI: the glass stands off the page (a tab bar): its face casts the deeper shadow. */
+    private boolean lguiFloating;
+
+    public void setLguiFloating(boolean floating) {
+        if (lguiFloating != floating) {
+            lguiFloating = floating;
+            if (impl != null) {
+                impl.invalidate();
+            }
+            invalidateSelf();
+        }
+    }
+
     private boolean liquidGlassEffectAllowed;
     private int glassSettingsGeneration = GlassEngine.getGlassSettingsGenerationId();
 
@@ -1302,7 +1315,23 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 );
             }
 
-            Canvas c = renderNodeFill.beginRecording();
+            Canvas c;
+            if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui()) {
+                // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
+                liquidGlassEffect.setLguiFloating(lguiFloating);
+                liquidGlassEffect.recordLgui(pc -> {
+                    if (downsample > 1) {
+                        sourceBounds.set(sL, sT, sR, sB);
+                        ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(pc, sourceBounds, downsample, originX, originY);
+                    } else {
+                        pc.save();
+                        pc.translate(-sL, -sT);
+                        source.draw(pc, sL, sT, sR, sB);
+                        pc.restore();
+                    }
+                });
+            } else {
+            c = renderNodeFill.beginRecording();
             if (downsample > 1) {
                 sourceBounds.set(sL, sT, sR, sB);
                 ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(c, sourceBounds, downsample, originX, originY);
@@ -1313,6 +1342,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 c.restore();
             }
             renderNodeFill.endRecording();
+            }
 
             c = renderNode.beginRecording();
             if (Color.alpha(backgroundColor) == 255) {

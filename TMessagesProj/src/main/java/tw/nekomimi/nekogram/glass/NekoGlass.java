@@ -285,11 +285,12 @@ public final class NekoGlass {
     }
 
     /**
-     * GlassTabBar's resting pill (glass-tab-bar.tsx): bg-black/[0.075], on a dark (liquid) bar
-     * bg-white/[0.12]: a flat highlight, the lens shows only while the selection is up.
+     * The resting pill of GlassTabBar and of Tabs on their default `hybrid` glass (glass-tab-bar.tsx,
+     * glass-tabs.tsx): bg-black/[0.075], dark:bg-black/[0.34]: a flat highlight, the lens shows only
+     * while the selection is up.
      */
     public static int lguiPillColor(boolean dark) {
-        return dark ? Color.argb(Math.round(0.12f * 255), 255, 255, 255) : Color.argb(Math.round(0.075f * 255), 0, 0, 0);
+        return dark ? Color.argb(Math.round(0.34f * 255), 0, 0, 0) : Color.argb(Math.round(0.075f * 255), 0, 0, 0);
     }
 
     public static void drawLguiPill(Canvas canvas, RectF rect, float radius, int color, float alpha) {

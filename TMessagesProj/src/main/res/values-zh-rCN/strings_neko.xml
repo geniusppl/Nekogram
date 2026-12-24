@@ -358,5 +358,6 @@
     <string name="GlassTransparency">玻璃透光度</string>
     <string name="GlassStyle">玻璃风格</string>
     <string name="GlassStyleLgui">Liquid Glass UI</string>
+    <string name="GlassStyleUnavailable">(不可用，已回退)</string>
     <string name="GlassStyleFlClash">FlClash</string>
 </resources>

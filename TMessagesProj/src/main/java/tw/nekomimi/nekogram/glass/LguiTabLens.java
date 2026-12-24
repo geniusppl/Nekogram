@@ -5,10 +5,10 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Picture;
-import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
@@ -20,23 +20,40 @@ import android.os.Build;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 
 /**
- * The lens a tab bar's selection lifts into, glass style "Liquid Glass UI": GlassTabBar's lens
- * (glass-tab-bar.tsx, https://github.com/bilalgursen/liquid-glass, MIT) drawn with
- * res/raw/neko_lgui_glass.agsl. Its picture of the page (`back`) is the bar's backdrop with the
- * resting pill fading out as the lens clears; the labels (`front`) are a snapshot taken when the
- * lens rises, magnified and curled in at the rim by the shader (tabLens).
- * <p>
- * Numbers of glass-tab-bar.tsx: designed for a lens over an 80-unit option (unit = pill height / 80),
+ * The lens a selection lifts into, glass style "Liquid Glass UI"
+ * (https://github.com/bilalgursen/liquid-glass, MIT), drawn with res/raw/neko_lgui_glass.agsl:
+ * <ul>
+ * <li>{@link #KIND_TAB_BAR}: GlassTabBar's lens (glass-tab-bar.tsx) as the demo wears it, the
+ * `frosted` lens over the `hybrid` bar: a frosted face (faceOf('frosted', lens), tabFace in the
+ * shader). Its picture of the page (`back`) is the bar as drawn with the resting pill fading out as
+ * the lens clears; the labels (`front`) are pictured when the lens rises, and magnified and curled
+ * in at the rim by the shader. Designed for a lens over an 80-unit option (unit = pill / 80),
  * bevel 62 × SHADE, shadow 0.12, softness 34 × SHADE, offset 22 × SHADE (SHADE = 80 × 1.35 / 120),
- * strength = up, colour = surface, the canvas PAD 32 at the sides, 20 above, 44 below (px → dp).
+ * strength = up, colour = surface; the canvas PAD 32 at the sides, 20 above, 44 below.</li>
+ * <li>{@link #KIND_TABS}: GlassLens of Tabs (glass-lens.tsx, glass-tabs.tsx) over a track of
+ * `hybrid` glass: the kit's clear glass (no face), its optics those of an 80-unit option scaled to
+ * the slider's 120 (OPTICS = 80 × 1.35 / 120): bevel 80 × 0.42 → 62 × OPTICS, shadow 0.12 ×
+ * (0.55 → 1), softness 34 × OPTICS × (0.6 → 1), offset 22 × OPTICS × (0.5 → 1), strength = press,
+ * refraction (6 → 37) × OPTICS × (0.06 → 1), magnify 0.12, dispersion 0.12, blur 0.35 → 2.2 at the
+ * rim, all × press; under it the track, the pill as far as the lens has not cleared, and the
+ * labels, bent with the track. The canvas: 16 at the sides, 0.3 × tall + 6 above, 1.1 × tall + 8
+ * below.</li>
+ * </ul>
+ * The page's picture is a mip chain ({@link LguiGlass.Atlas}) the shader reads as textureLod.
+ * Lengths of the original are px, dp here.
  */
 @RequiresApi(api = 33)
 public final class LguiTabLens {
 
+    public static final int KIND_TAB_BAR = 0;
+    public static final int KIND_TABS = 1;
+
     private static final float SHADE = (80f * 1.35f) / 120f;
+    private static final float OPTICS = SHADE;
     private static final int PAD_X_DP = 32, PAD_TOP_DP = 20, PAD_BOTTOM_DP = 44;
 
     public interface LabelsPainter {
@@ -44,8 +61,10 @@ public final class LguiTabLens {
         void paint(Canvas canvas);
     }
 
+    private final int kind;
     private RuntimeShader shader;
     private final RenderNode node = new RenderNode("nekoLguiTabLens");
+    private final LguiGlass.Atlas atlas = new LguiGlass.Atlas();
     private final LguiGlass.Lens lens = new LguiGlass.Lens();
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix matrix = new Matrix();
@@ -53,13 +72,22 @@ public final class LguiTabLens {
     private BitmapShader labelsShader;
     private boolean failed;
 
+    private LguiTabLens(int kind) {
+        this.kind = kind;
+    }
+
     public boolean isFailed() {
         return failed;
     }
 
     @Nullable
     public static LguiTabLens create() {
-        return Build.VERSION.SDK_INT >= 33 && LguiGlass.isAvailable() ? new LguiTabLens() : null;
+        return create(KIND_TAB_BAR);
+    }
+
+    @Nullable
+    public static LguiTabLens create(int kind) {
+        return Build.VERSION.SDK_INT >= 33 && LguiGlass.isAvailable() ? new LguiTabLens(kind) : null;
     }
 
     /** Takes a new picture of the labels before the next draw (the lens rose, the selection changed). */
@@ -80,11 +108,15 @@ public final class LguiTabLens {
         labelsShader = new BitmapShader(labels, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
     }
 
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
     /**
-     * @param lensRect  the lens (TabBarFrame.lens) in the view's coordinates
-     * @param pillHeight the resting pill's height (px)
-     * @param up        how far the glass is up (TabBarFrame.up)
-     * @param size      its size with it (TabBarFrame.size)
+     * @param lensRect   the lens (TabBarFrame.lens / the GlassLens body) in the view's coordinates
+     * @param pillHeight the resting pill's height (px): an option's height
+     * @param up         how far the glass is up (TabBarFrame.up; Tabs: the press spring, clamped)
+     * @param size       its size with it (TabBarFrame.size; Tabs: the press spring as it is)
      */
     public boolean draw(Canvas canvas, int viewW, int viewH, RectF lensRect, float pillHeight, float up, float size, boolean dark,
                         Drawable backdrop, int bl, int bt, int br, int bb, int pillColor, int surfaceColor, float alpha,
@@ -100,71 +132,110 @@ public final class LguiTabLens {
                     return false;
                 }
             }
-            final int l = Math.max(0, (int) Math.floor(lensRect.left) - dp(PAD_X_DP));
-            final int t = Math.max(0, (int) Math.floor(lensRect.top) - dp(PAD_TOP_DP));
-            final int r = Math.min(viewW, (int) Math.ceil(lensRect.right) + dp(PAD_X_DP));
-            final int b = Math.min(viewH, (int) Math.ceil(lensRect.bottom) + dp(PAD_BOTTOM_DP));
+            final boolean tabs = kind == KIND_TABS;
+            final float tall = Math.max(pillHeight, lensRect.height());
+            final int padX = tabs ? dp(16) : dp(PAD_X_DP);
+            final int padTop = tabs ? Math.round(tall * 0.3f + dp(6)) : dp(PAD_TOP_DP);
+            final int padBottom = tabs ? Math.round(tall * 1.1f + dp(8)) : dp(PAD_BOTTOM_DP);
+            final int l = (int) Math.floor(lensRect.left) - padX;
+            final int t = (int) Math.floor(lensRect.top) - padTop;
+            final int r = (int) Math.ceil(lensRect.right) + padX;
+            final int b = (int) Math.ceil(lensRect.bottom) + padBottom;
             if (r - l <= 0 || b - t <= 0) {
                 return false;
             }
             if (labels == null || labels.getWidth() != Math.max(1, viewW) || labels.getHeight() != Math.max(1, viewH)) {
                 takeLabels(viewW, viewH, painter);
             }
-            node.setPosition(l, t, r, b);
-            final RecordingCanvas c = node.beginRecording(r - l, b - t);
-            try {
+            final float density = Math.max(0.1f, AndroidUtilities.density);
+            final float pc = Math.max(0f, Math.min(1f, up));
+            final LguiGlass.Lens m = lens.reset();
+            m.originX = 0;
+            m.originY = 0;
+            m.canvasW = r - l;
+            m.canvasH = b - t;
+            m.dpr = density;
+            m.cx = lensRect.centerX() - l;
+            m.cy = lensRect.centerY() - t;
+            m.hx = lensRect.width() / 2f;
+            m.hy = lensRect.height() / 2f;
+            m.color = surfaceColor;
+            m.surface = surfaceColor;
+            m.edgeClear = 0f;
+            m.textured = true;
+            m.alpha = alpha;
+            if (!tabs) {
+                // GlassTabBar: shaded as GlassLens is when open, designed for a lens 120 units tall over an option of 80.
+                m.unitPx = Math.max(1e-3f, pillHeight / 80f);
+                m.radius = 999f * density;
+                m.bevel = 62f * SHADE;
+                m.shadow = 0.12f;
+                m.shadowSoftness = 34f * SHADE;
+                m.shadowOffset = 22f * SHADE;
+                m.strength = Math.max(up, 1e-4f);
+                m.face = LguiGlass.faceOf(LguiGlass.SURFACE_FROSTED, lensRect.width() / density, lensRect.height() / density, dark, false, 0.5f);
+                m.refract = 0f;
+                m.magnify = 0f;
+                m.dispersion = 0f;
+                m.blurCenter = 0f;
+                m.blurEdge = 0f;
+                m.frost = 0f;
+                m.tabLift = Math.max(up, 1e-4f);
+                m.tabSize = size;
+                m.tabZoom = 1f + JellyGlassIndicator.LGUI_MAGNIFY * size;
+                m.tabDark = dark;
+                m.tabPx = 1f;
+                // What the lens's rim mirrors: the page around the bar.
+                m.reflectionHeight = viewH / density;
+                m.frontW = m.canvasW;
+                m.frontH = m.canvasH;
+            } else {
+                // GlassLens over a track of glass (overGlass): the kit's clear glass.
+                m.unitPx = Math.max(1e-3f, pillHeight / 80f);
+                m.radius = 999f * density;
+                m.bevel = lerp(80f * 0.42f, 62f * OPTICS, pc);
+                m.shadow = 0.12f * lerp(0.55f, 1f, pc);
+                m.shadowSoftness = 34f * OPTICS * lerp(0.6f, 1f, pc);
+                m.shadowOffset = 22f * OPTICS * lerp(0.5f, 1f, pc);
+                m.strength = pc;
+                m.refract = lerp(6f, 37f, pc) * OPTICS * lerp(0.06f, 1f, pc);
+                m.magnify = 0.12f * pc;
+                m.dispersion = 0.12f * pc;
+                m.blurCenter = 0.35f * pc;
+                m.blurEdge = 2.2f * pc;
+                m.frost = 0f;
+                m.reflectionHeight = tall / density;
+                // The light of a press (LIGHT), from the lens's middle.
+                LguiGlass.pressLight(m, pc);
+            }
+            final int pillAlpha = Color.alpha(pillColor);
+            final float maxLod = tabs ? LguiGlass.maxLod(m) : 0f;
+            atlas.record(node, r - l, b - t, 0, maxLod, m, c -> {
                 c.translate(-l, -t);
                 backdrop.setBounds(bl, bt, br, bb);
                 backdrop.draw(c);
                 // the resting pill, under the lens as it clears
                 if (up < 1f) {
                     pillPaint.setColor(pillColor);
-                    pillPaint.setAlpha((int) (android.graphics.Color.alpha(pillColor) * (1f - up)));
+                    pillPaint.setAlpha((int) (pillAlpha * (1f - Math.min(1f, up))));
                     final float pr = Math.min(lensRect.width(), lensRect.height()) / 2f;
                     c.drawRoundRect(lensRect, pr, pr, pillPaint);
                 }
-            } finally {
-                node.endRecording();
-            }
-            final float unit = Math.max(1e-3f, pillHeight / 80f);
-            final LguiGlass.Lens m = lens.reset();
-            m.originX = 0;
-            m.originY = 0;
-            m.canvasW = r - l;
-            m.canvasH = b - t;
-            m.unitPx = unit;
-            m.cx = lensRect.centerX() - l;
-            m.cy = lensRect.centerY() - t;
-            m.hx = lensRect.width() / 2f;
-            m.hy = lensRect.height() / 2f;
-            m.radius = 999f * unit;
-            m.bevel = 62f * SHADE;
-            m.shadow = 0.12f;
-            m.shadowSoftness = 34f * SHADE;
-            m.shadowOffset = 22f * SHADE;
-            m.strength = Math.max(up, 1e-4f);
-            m.color = surfaceColor;
-            m.surface = surfaceColor;
-            m.edgeClear = 0f;
-            m.textured = true;
-            m.refract = 0f;
-            m.magnify = 0f;
-            m.dispersion = 0f;
-            m.blurCenter = 0f;
-            m.blurEdge = 0f;
-            m.frost = 0f;
-            m.tabLift = Math.max(up, 1e-4f);
-            m.tabSize = size;
-            m.tabZoom = 1f + JellyGlassIndicator.LGUI_MAGNIFY * size;
-            m.tabDark = dark;
-            m.tabPx = 1f;
-            m.alpha = alpha;
+                if (tabs) {
+                    // The clear lens bends the labels with the track.
+                    painter.paint(c);
+                }
+            });
             LguiGlass.apply(shader, m);
             matrix.setTranslate(-l, -t);
             labelsShader.setLocalMatrix(matrix);
-            LguiGlass.setInputs(shader, null, labelsShader, true);
+            LguiGlass.setInputs(shader, null, tabs ? null : labelsShader, true);
             node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBack"));
+            canvas.save();
+            canvas.clipRect(l, t, r, b);
+            canvas.translate(l, t);
             canvas.drawRenderNode(node);
+            canvas.restore();
             return true;
         } catch (Throwable e) {
             failed = true;

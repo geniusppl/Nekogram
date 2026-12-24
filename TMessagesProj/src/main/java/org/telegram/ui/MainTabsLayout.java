@@ -330,6 +330,10 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        // Liquid Glass UI: the tab bar is glass that floats (GlassTabBar's GlassLayer `floating`)
+        if (jelly != null && jelly.isLgui() && getBackground() instanceof BlurredBackgroundDrawable) {
+            ((BlurredBackgroundDrawable) getBackground()).setLguiFloating(true);
+        }
         if (jelly != null && drawJelly(canvas)) {
             return;
         }

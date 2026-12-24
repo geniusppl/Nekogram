@@ -1725,10 +1725,11 @@ public class FilterTabsView extends FrameLayout {
     // (prism_ui, https://github.com/chen08209/prism_ui, GPL-3.0). Off => jelly == null.
     // ---------------------------------------------------------------------------------------
 
-    private final JellyGlassIndicator jelly = NekoGlass.isActive() ? new JellyGlassIndicator(this) : null;
+    // (Liquid Glass UI: the folder tabs are Tabs, whose lens is GlassLens: segmented)
+    private final JellyGlassIndicator jelly = NekoGlass.isActive() ? new JellyGlassIndicator(this, true) : null;
     private final Object flclashLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && !jelly.isLgui() ? FlClashLens.create() : null;
-    // glass style "Liquid Glass UI": GlassTabBar's lens (tw.nekomimi.nekogram.glass.LguiTabLens)
-    private final Object lguiLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && jelly.isLgui() ? tw.nekomimi.nekogram.glass.LguiTabLens.create() : null;
+    // glass style "Liquid Glass UI": the lens of Tabs (GlassLens, tw.nekomimi.nekogram.glass.LguiTabLens.KIND_TABS)
+    private final Object lguiLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && jelly.isLgui() ? tw.nekomimi.nekogram.glass.LguiTabLens.create(tw.nekomimi.nekogram.glass.LguiTabLens.KIND_TABS) : null;
     private final tw.nekomimi.nekogram.glass.LguiTabLens.LabelsPainter lguiLabelsPainter = c -> drawTabsMagnified(c, 1f);
     private float lguiLastUp;
     private int lguiLastSelected = -1;

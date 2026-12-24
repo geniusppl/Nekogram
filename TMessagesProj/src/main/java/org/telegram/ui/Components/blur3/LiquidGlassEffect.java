@@ -26,6 +26,12 @@ public class LiquidGlassEffect {
     /** Glass style "Liquid Glass UI": res/raw/neko_lgui_glass.agsl (its input is "uBack"). */
     private final boolean lgui;
     private final tw.nekomimi.nekogram.glass.LguiGlass.Lens lguiLens;
+    /** Liquid Glass UI: the mip chain of the page's picture the shader reads (textureLod). */
+    private final tw.nekomimi.nekogram.glass.LguiGlass.Atlas lguiAtlas;
+    /** Liquid Glass UI: the glass stands off the page (a tab bar), and casts the deeper shadow. */
+    private boolean lguiFloating;
+    private float lguiCenterX, lguiCenterY;
+    private int lguiDownsample = 1;
 
     /** The effects by the phase of the node on the grid of the downsample, they keep the uniforms they were made with. */
     private RenderEffect[] effectPool;
@@ -39,6 +45,7 @@ public class LiquidGlassEffect {
         final RuntimeShader lguiShader = neko && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle() ? tw.nekomimi.nekogram.glass.LguiGlass.create() : null;
         lgui = lguiShader != null;
         lguiLens = lgui ? new tw.nekomimi.nekogram.glass.LguiGlass.Lens() : null;
+        lguiAtlas = lgui ? new tw.nekomimi.nekogram.glass.LguiGlass.Atlas() : null;
         if (lgui) {
             shader = plainShader = lguiShader;
         } else if (neko) {
@@ -48,6 +55,14 @@ public class LiquidGlassEffect {
             shader = plainShader = new RuntimeShader(code);
         }
         node.setRenderEffect(effect = RenderEffect.createRuntimeShaderEffect(shader, inputName()));
+    }
+
+    public boolean isLgui() {
+        return lgui;
+    }
+
+    public void setLguiFloating(boolean floating) {
+        lguiFloating = floating;
     }
 
     private String inputName() {
@@ -122,6 +137,13 @@ public class LiquidGlassEffect {
             radiusRightBottom = height * (1.0f - a);
         }
 
+        if (lgui) {
+            updateLgui(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, downsample);
+            lguiCenterX = (bodyX + width / 2 - nodeOffsetX) / downsample;
+            lguiCenterY = (bodyY + height / 2 - nodeOffsetY) / downsample;
+            lguiDownsample = downsample;
+            return;
+        }
         if (
             this.downsample != downsample ||
             Math.abs(this.width - width) > 0.1f ||
@@ -238,20 +260,44 @@ public class LiquidGlassEffect {
 
 
     /**
-     * glass-layer.tsx at rest over the bar's (already blurred) backdrop: tint cover = the glass
-     * colour's alpha, in the shader's node pixels (1 / downsample of the screen's). No drop shadow:
-     * the node ends at the glass.
+     * A GlassLayer of Liquid Glass UI (glass-layer.tsx) at rest, as the kit's components wear it
+     * when nobody says otherwise: the `hybrid` surface (glass-surface.tsx DEFAULT_SURFACE), its
+     * frosted face over the sharp picture of the page, frosted by the face's own 10px, its rim
+     * catching the colour round it. In the shader's node pixels (1 / downsample of the screen's).
      */
     private void updateLgui(float width, float height, float rlt, float rrt, float rrb, float rlb, int foregroundColor, int downsample) {
         final float scale = 1f / downsample;
         final tw.nekomimi.nekogram.glass.LguiGlass.Lens m = lguiLens.reset();
+        m.dpr = Math.max(0.1f, AndroidUtilities.density) * scale;
         final float r = Math.min(Math.min(rlt, rrt), Math.min(rrb, rlb));
-        m.restGlass(height * scale, r * scale, Color.alpha(foregroundColor) / 255f);
-        m.shadow = 0f;
+        final int page = org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_windowBackgroundWhite) | 0xFF000000;
+        final boolean dark = AndroidUtilities.computePerceivedBrightness(page) < 0.5f;
+        // GlassLayer's tint: 0.6 when nobody says (it is the face's kitLight on a dark page)
+        m.layerGlass(tw.nekomimi.nekogram.glass.LguiGlass.SURFACE_HYBRID, width * scale, height * scale, r * scale, dark, lguiFloating, 0.6f);
         m.hx = width / 2f * scale;
         m.hy = height / 2f * scale;
         m.radius = r * scale;
         m.color = foregroundColor | 0xFF000000;
-        m.surface = foregroundColor | 0xFF000000;
+        m.surface = page;
+    }
+
+    /**
+     * Liquid Glass UI: records the node (whose position is the canvas) as the mip chain of the
+     * page's picture `painter` draws, and puts the glass on it. Nothing is drawn again until the
+     * picture changes: the chain's layers and the effect are kept by the render thread.
+     */
+    public void recordLgui(tw.nekomimi.nekogram.glass.LguiGlass.Painter painter) {
+        final tw.nekomimi.nekogram.glass.LguiGlass.Lens m = lguiLens;
+        final int w = Math.max(1, node.getWidth()), h = Math.max(1, node.getHeight());
+        m.originX = 0;
+        m.originY = 0;
+        m.canvasW = w;
+        m.canvasH = h;
+        m.cx = lguiCenterX;
+        m.cy = lguiCenterY;
+        lguiAtlas.record(node, w, h, m.backSkip(), tw.nekomimi.nekogram.glass.LguiGlass.maxLod(m), m, painter);
+        tw.nekomimi.nekogram.glass.LguiGlass.apply(shader, m);
+        tw.nekomimi.nekogram.glass.LguiGlass.setInputs(shader, null, null, true);
+        node.setRenderEffect(effect = RenderEffect.createRuntimeShaderEffect(shader, inputName()));
     }
 }

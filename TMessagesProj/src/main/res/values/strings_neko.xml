@@ -362,5 +362,6 @@
     <string name="GlassTransparency">Glass transparency</string>
     <string name="GlassStyle">Glass style</string>
     <string name="GlassStyleLgui">Liquid Glass UI</string>
+    <string name="GlassStyleUnavailable">(unavailable, fell back)</string>
     <string name="GlassStyleFlClash">FlClash</string>
 </resources>

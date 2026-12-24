@@ -91,7 +91,10 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 .slug("liquidGlass"));
         if (NekoConfig.liquidGlass && NekoGlass.isSupported()) {
             items.add(TextSettingsCellFactory.of(glassStyleRow, LocaleController.getString(R.string.GlassStyle),
-                    LocaleController.getString(NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH ? R.string.GlassStyleFlClash : R.string.GlassStyleLgui)).slug("glassStyle"));
+                    NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH ? LocaleController.getString(R.string.GlassStyleFlClash)
+                            // the shader did not compile on this device: the glass fell back to the simple path
+                            : LocaleController.getString(R.string.GlassStyleLgui) + (android.os.Build.VERSION.SDK_INT >= 33 && !tw.nekomimi.nekogram.glass.LguiGlass.probe()
+                            ? " " + LocaleController.getString(R.string.GlassStyleUnavailable) : "")).slug("glassStyle"));
             items.add(UItem.asShadow(null));
             if (glassPreview == null && getContext() != null) {
                 glassPreview = new GlassPreviewCell(getContext());

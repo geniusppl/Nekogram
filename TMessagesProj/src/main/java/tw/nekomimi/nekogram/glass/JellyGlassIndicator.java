@@ -62,8 +62,25 @@ public class JellyGlassIndicator {
     private float lastAx;
 
     public JellyGlassIndicator(View host) {
+        this(host, false);
+    }
+
+    /**
+     * @param segmented glass style "Liquid Glass UI": the lens of Tabs (GlassLens, glass-lens.tsx)
+     *                  rather than GlassTabBar's: it slides on SPRINGS.slide (SPRINGS.drag while
+     *                  dragged), swells by TRAVEL_W / TRAVEL_H and clears with SPRINGS.press.
+     */
+    public JellyGlassIndicator(View host, boolean segmented) {
         this.host = host;
         this.lgui = NekoGlass.isLguiStyle();
+        this.segmented = lgui && segmented;
+    }
+
+    /** Liquid Glass UI: moves as GlassLens (Tabs) does, see {@link #JellyGlassIndicator(View, boolean)}. */
+    private final boolean segmented;
+
+    public boolean isSegmented() {
+        return segmented;
     }
 
     public boolean isLgui() {
@@ -125,6 +142,11 @@ public class JellyGlassIndicator {
             liftTarget = 1f;
             swellTarget = 1f;
             pressTime = SystemClock.uptimeMillis();
+        } else if (segmented) {
+            // GlassLens: let go, the glass is open only while it still travels
+            dropping = false;
+            liftTarget = 0f;
+            swellTarget = 0f;
         } else {
             dropping = liftTarget > 0f;
             swellTarget = 0f;
@@ -141,11 +163,15 @@ public class JellyGlassIndicator {
     }
 
     public float getLift() {
-        return lift;
+        // GlassLens: p = press, -0.12 … 1.15 (its size with it)
+        return segmented ? Math.max(-0.12f, Math.min(1.15f, press)) : lift;
     }
 
     /** How far the glass is up (TabBarFrame.up): the lift itself in the FlClash style. */
     public float getClear() {
+        if (segmented) {
+            return Math.max(0f, Math.min(1f, press));
+        }
         return lgui ? Math.max(0f, Math.min(1f, clear)) : lift;
     }
 
@@ -187,6 +213,9 @@ public class JellyGlassIndicator {
             dt = 1f / 120f;
         }
         dt = Math.min(dt, 0.05f);
+        if (segmented) {
+            return stepLens(dt);
+        }
         if (lgui) {
             return stepLgui(dt, now);
         }
@@ -275,6 +304,14 @@ public class JellyGlassIndicator {
      * whole bar, see _PressTransform, which the host applies to itself.)
      */
     public void getRect(RectF out, float centerY, float height, float growthPx) {
+        if (segmented) {
+            // GlassLens: hx = mw / 2 × (1 + TRAVEL_W p), hy = mh / 2 × (1 + TRAVEL_H p)
+            final float p = getLift();
+            final float lw = Math.max(0, w) * (1f + LENS_TRAVEL_W * p);
+            final float lh = height * (1f + LENS_TRAVEL_H * p);
+            out.set(x - lw / 2f, centerY - lh / 2f, x + lw / 2f, centerY + lh / 2f);
+            return;
+        }
         if (lgui) {
             // TabBarFrame.lens: (w + lift·size)·flex.width wide, (h + lift·size)·flex.height tall, moved by flex.drift
             final float lw = (Math.max(0, w) + growthPx * 2f * lift) * flexW;
@@ -467,6 +504,58 @@ public class JellyGlassIndicator {
         }
         jelly = vJelly = 0;
         final boolean moving = a || b || c || e || f || g || flexBending || dropping;
+        if (moving) {
+            host.postInvalidateOnAnimation();
+        } else {
+            lastFrameTime = 0;
+        }
+        return moving;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Glass style "Liquid Glass UI": the motion of GlassLens (glass-lens.tsx) on the kit's
+    // springs (engine.ts SPRINGS, stepSpring).
+    // ---------------------------------------------------------------------------------------
+
+    /** TRAVEL_W / TRAVEL_H: the lens swells while it travels, width +12 %, height +35 %. */
+    public static final float LENS_TRAVEL_W = 0.12f, LENS_TRAVEL_H = 0.35f;
+    // SPRINGS.slide, .drag, .press: {omega, zeta}
+    private static final float[] SP_SLIDE = {14f, 0.75f};
+    private static final float[] SP_DRAG = {40f, 0.999f};
+    private static final float[] SP_PRESS = {16f, 0.6f};
+
+    private float press, vPress;
+
+    /** stepSpring of engine.ts: returns true while moving. */
+    private boolean kitSpring(float[] s, float target, float[] how, float dt) {
+        spring(s, target, how[0], how[1], dt);
+        final float scale = Math.max(1f, Math.abs(target));
+        final boolean settled = Math.abs(s[0] - target) < 5e-4f * scale && Math.abs(s[1]) < 0.005f * scale;
+        if (settled) {
+            s[0] = target;
+            s[1] = 0;
+        }
+        return !settled;
+    }
+
+    private boolean stepLens(float dt) {
+        final float[] how = mode == MODE_FOLLOW ? SP_DRAG : SP_SLIDE;
+        sp[0] = x; sp[1] = vx;
+        final boolean a = kitSpring(sp, targetX, how, dt);
+        x = sp[0]; vx = sp[1];
+        sp[0] = w; sp[1] = vw;
+        final boolean c = kitSpring(sp, targetW, how, dt);
+        w = sp[0]; vw = sp[1];
+        // The lens stays clear until it is within 6 % of an option's size along its axis from its target.
+        final boolean dragging = mode == MODE_FOLLOW;
+        final boolean traveling = !dragging && Math.abs(x - targetX) > Math.max(1f, targetW) * 0.06f;
+        final boolean open = liftTarget > 0f || traveling;
+        sp[0] = press; sp[1] = vPress;
+        final boolean e = kitSpring(sp, open ? 1f : 0f, SP_PRESS, dt);
+        press = sp[0]; vPress = sp[1];
+        lift = getLift();
+        jelly = vJelly = 0;
+        final boolean moving = a || c || e;
         if (moving) {
             host.postInvalidateOnAnimation();
         } else {
