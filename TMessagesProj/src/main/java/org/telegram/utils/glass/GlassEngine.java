@@ -267,7 +267,20 @@ public class GlassEngine {
 
     public void invalidate() {
         otherGenerationId++;
+        lguiGenerationId++;
     }
+
+    /**
+     * {@link #invalidate()} for a screen's own draw pass (it runs on every frame the screen draws):
+     * the same for the glass, but not a sign that the page moved for the Liquid Glass UI bars'
+     * picture (LguiBackdrop), which would otherwise be taken again on every idle frame.
+     */
+    public void invalidateOnDraw() {
+        otherGenerationId++;
+    }
+
+    /** Nekogram, Liquid Glass UI: invalidate() calls, the ones that mean the page behind changed. */
+    private int lguiGenerationId, lastLguiGenerationId;
 
     /** Writes what the capture's recording depends on (see {@link GlassCaptureSignature}), once per drawn frame. */
     public interface CaptureSignatureWriter {
@@ -340,6 +353,7 @@ public class GlassEngine {
         for (RecyclerListView recyclerListView : recyclerListViews) {
             if (recyclerListView.isAnimating()) {
                 otherGenerationId++;
+                lguiGenerationId++;
             }
         }
 
@@ -421,8 +435,15 @@ public class GlassEngine {
 
         if (flags != 0 || hasInvalidatedDrawables) {
             if (flags != 0) {
-                // Nekogram, Liquid Glass UI: the bars' glass is a picture of the page, taken again when it changes
-                tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
+                // Nekogram, Liquid Glass UI: the bars' glass is a picture of the page, taken again when it moves.
+                // (Not on a bare FLAG_INVALIDATED_OTHER from invalidateOnDraw(): screens raise it on every
+                // frame they draw, e.g. DialogsActivity's content dispatchDraw, which kept the picture
+                // being taken again while idle, smart-30.)
+                final boolean lguiOther = lastLguiGenerationId != lguiGenerationId;
+                lastLguiGenerationId = lguiGenerationId;
+                if ((flags & ~FLAG_INVALIDATED_OTHER) != 0 || lguiOther) {
+                    tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
+                }
                 Trace.beginSection("G.Listeners");
                 if (glassInvalidationListener != null) {
                     glassInvalidationListener.onGlassInvalidated(flags);

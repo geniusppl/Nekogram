@@ -799,6 +799,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             setGestureSelectedOverride(0, false);
         }
         blur3_invalidateBlur();
+        tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
@@ -832,6 +833,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         checkUi_fadeView();
         blur3_invalidateBlur();
+        // Nekogram, Liquid Glass UI: another page slides under the tab bar, its picture is taken again
+        tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
         contentView.invalidate();
     }
 

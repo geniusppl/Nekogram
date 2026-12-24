@@ -248,7 +248,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 // the place of the avatar in the list also changes without scroll: item animations, adapter updates
                 updateAvatarHide();
                 super.dispatchDraw(canvas);
-                glassEngine.invalidate();
+                glassEngine.invalidateOnDraw();
                 if (!hasMainTabs) {
                     AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight);
                 }

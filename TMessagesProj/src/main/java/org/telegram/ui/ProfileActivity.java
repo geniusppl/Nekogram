@@ -1781,7 +1781,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         protected void onDraw(Canvas canvas) {
             if (!capturing) {
                 // the capture records this view's drawing, not its node
-                glassEngine.invalidate();
+                glassEngine.invalidateOnDraw();
             }
             final int height = ActionBar.getCurrentActionBarHeight() + (actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0);
             final float v = height + extraHeight + searchTransitionOffset;
