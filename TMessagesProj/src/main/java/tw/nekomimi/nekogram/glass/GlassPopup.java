@@ -84,6 +84,9 @@ public final class GlassPopup {
         private BitmapShader blurShader;
         private float blurScale = 1f;
         private int blurX, blurY;
+        private final NekoGlass.LguiPainter lguiPainter = new NekoGlass.LguiPainter();
+        private final RectF area = new RectF();
+        private Object lguiLens;
 
         public Background(View host, @Nullable Drawable original) {
             this.host = host;
@@ -124,6 +127,11 @@ public final class GlassPopup {
             final int base = color | 0xFF000000;
             final boolean dark = NekoGlass.isDark(base);
 
+            if (NekoGlass.isLguiStyle() && blurShader != null && blur != null && !blur.isRecycled() && host != null
+                    && drawLgui(canvas, b, r, base, a)) {
+                return;
+            }
+
             path.rewind();
             path.addRoundRect(rect, r, r, Path.Direction.CW);
             // shadow outside the glass only
@@ -150,6 +158,32 @@ public final class GlassPopup {
             canvas.drawRoundRect(rect, r, r, fillPaint);
             NekoGlass.drawSheen(canvas, rect, r, dark, a);
             NekoGlass.drawRim(canvas, rect, r, dark, a);
+        }
+
+        /**
+         * Liquid Glass UI: the kit's glass at rest (glass-layer.tsx) over the blurred picture of
+         * what is behind, tinted by the menu colour as the popup was, its own shadow in the paddings.
+         */
+        private boolean drawLgui(Canvas canvas, Rect bounds, float r, int base, float a) {
+            host.getLocationOnScreen(loc);
+            matrix.setScale(blurScale, blurScale);
+            matrix.postTranslate(blurX - loc[0], blurY - loc[1]);
+            blurShader.setLocalMatrix(matrix);
+            if (lguiLens == null) {
+                lguiLens = new LguiGlass.Lens();
+            }
+            final LguiGlass.Lens m = ((LguiGlass.Lens) lguiLens).reset();
+            m.restGlass(rect.height(), r, NekoGlass.fillAlpha(NekoGlass.isDark(base) ? 0.62f : 0.66f));
+            area.set(bounds);
+            m.cx = rect.centerX() - area.left;
+            m.cy = rect.centerY() - area.top;
+            m.hx = rect.width() / 2f;
+            m.hy = rect.height() / 2f;
+            m.radius = r;
+            m.color = base;
+            m.surface = base;
+            m.alpha = a;
+            return lguiPainter.draw(canvas, area, m, blurShader, null);
         }
 
         @Override
@@ -255,11 +289,31 @@ public final class GlassPopup {
                 }
                 view.setPivotX(loc[0] + w / 2f > screenW / 2f ? w : 0);
                 view.setPivotY(fromBottom ? h : 0);
+                if (NekoGlass.isLguiStyle()) {
+                    // engine.ts MENU: along the way to the menu the leading edge (reach 0.43 s, bounce 0.47),
+                    // across it reachAcross (0.54 s, bounce 0.28).
+                    spring(view, DynamicAnimation.SCALE_Y, JELLY_FROM, MENU_REACH, MENU_REACH_BOUNCE);
+                    spring(view, DynamicAnimation.SCALE_X, JELLY_FROM, MENU_REACH_ACROSS, MENU_REACH_ACROSS_BOUNCE);
+                    return true;
+                }
                 spring(view, DynamicAnimation.SCALE_X, JELLY_FROM);
                 spring(view, DynamicAnimation.SCALE_Y, JELLY_FROM);
                 return true;
             }
         });
+    }
+
+    // engine.ts MENU (Glass HQ's liquid-glass 0.0.2 motion, MIT): a spring as its period (s) and bounce
+    private static final float MENU_REACH = 0.43f, MENU_REACH_BOUNCE = 0.47f;
+    private static final float MENU_REACH_ACROSS = 0.54f, MENU_REACH_ACROSS_BOUNCE = 0.28f;
+
+    /** A period spring: stiffness (2π / period)², damping ratio 1 − bounce. */
+    private static void spring(View view, DynamicAnimation.ViewProperty property, float from, float period, float bounce) {
+        final SpringAnimation animation = new SpringAnimation(view, property, 1f);
+        final float omega = (float) (2 * Math.PI / period);
+        animation.getSpring().setDampingRatio(Math.max(0.01f, 1f - bounce)).setStiffness(omega * omega);
+        animation.setStartValue(from);
+        animation.start();
     }
 
     private static void spring(View view, DynamicAnimation.ViewProperty property, float from) {
@@ -343,6 +397,9 @@ public final class GlassPopup {
         }
         final float r = Math.min(rect.width(), rect.height()) / 2f;
         final boolean dark = Theme.isCurrentThemeDark();
+        if (NekoGlass.isLguiStyle() && drawLguiFab(canvas, rect, r, fillColor, fillAlpha, pressed, shadow)) {
+            return;
+        }
         if (shadow) {
             fabPath.rewind();
             fabPath.addRoundRect(rect, r, r, Path.Direction.CW);
@@ -361,5 +418,40 @@ public final class GlassPopup {
         }
         NekoGlass.drawSheen(canvas, rect, r, dark, 1f);
         NekoGlass.drawRim(canvas, rect, r, dark, 1f);
+    }
+
+    private static final NekoGlass.LguiPainter fabPainter = new NekoGlass.LguiPainter();
+    private static Object fabLens;
+    private static final RectF fabArea = new RectF();
+
+    /**
+     * Liquid Glass UI: the kit's tinted glass (glass-layer.tsx at rest, a tinted material:
+     * its colour thinning towards the rim by edgeClear 0.2, the kit's light, rim and caustic),
+     * lit under a press as LIGHT lights it. Its own shadow, in the room around the button.
+     */
+    private static boolean drawLguiFab(Canvas canvas, RectF rect, float r, int fillColor, float fillAlpha, boolean pressed, boolean shadow) {
+        if (fabLens == null) {
+            fabLens = new LguiGlass.Lens();
+        }
+        final LguiGlass.Lens m = ((LguiGlass.Lens) fabLens).reset();
+        m.restGlass(rect.height(), r, 0f);
+        m.textured = false;
+        if (!shadow) {
+            m.shadow = 0f;
+        }
+        final float room = Math.min(rect.width(), rect.height()) * 0.4f;
+        fabArea.set(rect.left - room, rect.top - room, rect.right + room, rect.bottom + room * 1.5f);
+        m.cx = rect.centerX() - fabArea.left;
+        m.cy = rect.centerY() - fabArea.top;
+        m.hx = rect.width() / 2f;
+        m.hy = rect.height() / 2f;
+        m.radius = r;
+        m.color = fillColor | 0xFF000000;
+        m.surface = Theme.getColor(Theme.key_windowBackgroundWhite) | 0xFF000000;
+        m.alpha = NekoGlass.fillAlpha(fillAlpha);
+        if (pressed) {
+            LguiGlass.pressLight(m, 1f);
+        }
+        return fabPainter.draw(canvas, fabArea, m, null, null);
     }
 }

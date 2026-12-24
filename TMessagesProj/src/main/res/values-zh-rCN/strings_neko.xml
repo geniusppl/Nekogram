@@ -356,4 +356,7 @@
     <string name="LiquidGlassRequires13">需要 Android 13+</string>
     <string name="GlassCardRadius">聊天卡片圆角</string>
     <string name="GlassTransparency">玻璃透光度</string>
+    <string name="GlassStyle">玻璃风格</string>
+    <string name="GlassStyleLgui">Liquid Glass UI</string>
+    <string name="GlassStyleFlClash">FlClash</string>
 </resources>

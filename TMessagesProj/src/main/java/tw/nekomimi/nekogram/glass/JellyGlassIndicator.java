@@ -45,6 +45,8 @@ public class JellyGlassIndicator {
     public static final int MODE_SETTLE = 2;
 
     private final View host;
+    /** Glass style "Liquid Glass UI": the lens moves as GlassTabBar's (glass-tab-bar-motion.ts). */
+    private final boolean lgui;
 
     private boolean hasValue;
     private float x, vx, w, vw;
@@ -61,6 +63,11 @@ public class JellyGlassIndicator {
 
     public JellyGlassIndicator(View host) {
         this.host = host;
+        this.lgui = NekoGlass.isLguiStyle();
+    }
+
+    public boolean isLgui() {
+        return lgui;
     }
 
     /** Distance between neighbouring destinations, used to normalise jelly speed. */
@@ -117,6 +124,7 @@ public class JellyGlassIndicator {
             dropping = false;
             liftTarget = 1f;
             swellTarget = 1f;
+            pressTime = SystemClock.uptimeMillis();
         } else {
             dropping = liftTarget > 0f;
             swellTarget = 0f;
@@ -134,6 +142,11 @@ public class JellyGlassIndicator {
 
     public float getLift() {
         return lift;
+    }
+
+    /** How far the glass is up (TabBarFrame.up): the lift itself in the FlClash style. */
+    public float getClear() {
+        return lgui ? Math.max(0f, Math.min(1f, clear)) : lift;
     }
 
     public float getX() {
@@ -174,6 +187,9 @@ public class JellyGlassIndicator {
             dt = 1f / 120f;
         }
         dt = Math.min(dt, 0.05f);
+        if (lgui) {
+            return stepLgui(dt, now);
+        }
 
         final float k, c;
         if (mode == MODE_FOLLOW) {
@@ -259,10 +275,203 @@ public class JellyGlassIndicator {
      * whole bar, see _PressTransform, which the host applies to itself.)
      */
     public void getRect(RectF out, float centerY, float height, float growthPx) {
+        if (lgui) {
+            // TabBarFrame.lens: (w + lift·size)·flex.width wide, (h + lift·size)·flex.height tall, moved by flex.drift
+            final float lw = (Math.max(0, w) + growthPx * 2f * lift) * flexW;
+            final float lh = (height + growthPx * 2f * lift) * flexH;
+            final float lx = x + flexDrift * flexW;
+            out.set(lx - lw / 2f, centerY - lh / 2f, lx + lw / 2f, centerY + lh / 2f);
+            return;
+        }
         final float growth = growthPx * 2f * lift;
         final float baseW = Math.max(0, w);
         final float lensW = (baseW + growth) * (1f + jelly);
         final float lensH = (height + growth) * Math.max(0.5f, 1f - jelly * JELLY_ASPECT);
         out.set(x - lensW / 2f, centerY - lensH / 2f, x + lensW / 2f, centerY + lensH / 2f);
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Glass style "Liquid Glass UI": glass-tab-bar-motion.ts of Liquid Glass UI
+    // (https://github.com/bilalgursen/liquid-glass, MIT), whose laws and numbers are those of
+    // moerat's Liquid Glass (https://github.com/unzoid/liquid-glass, MIT, Copyright (c) 2026
+    // Glass HQ, unzoid, ktiays), on the kit's springs (engine.ts stepSpring). Px of the
+    // original are dp here.
+    // ---------------------------------------------------------------------------------------
+
+    // TAB_BAR: {response (s), damping}
+    private static final float[] TB_SETTLE = {0.4f, 0.85f};
+    private static final float[] TB_FOLLOW = {0.2f, 0.85f};
+    private static final float[] TB_SIZE = {0.25f, 1f};
+    private static final float[] TB_RISE = {0.25f, 1f};
+    private static final float[] TB_FADE = {0.4f, 1f};
+    /** TAB_BAR.hang: up for this long at the least, however short the press. */
+    private static final long TB_HANG_MS = 220;
+    /** TAB_BAR.near: let go, the lens stays up until it is this near its tab (px → dp). */
+    private static final float TB_NEAR_DP = 8f;
+    /** TAB_BAR.lift and .magnify. */
+    public static final float LGUI_LIFT_DP = 16f;
+    public static final float LGUI_MAGNIFY = 0.16f;
+
+    private long pressTime;
+    private float clear, vClear;
+    // createFlex
+    private float flexW = 1f, vFlexW, flexH = 1f, vFlexH, flexDrift, vFlexDrift;
+    private float flexAt = Float.NaN, flexSpeed, flexChange, flexSince;
+    private boolean flexSampled;
+    private float toW = 1f, toH = 1f, toX = 0f, toResponse = 0.444f, toDamping = 0.56f;
+
+    /** engine.ts stepSpring on {x, v}; returns {x, v} in out. */
+    private static void spring(float[] s, float target, float omega, float zeta, float dt) {
+        final float d = s[0] - target;
+        if (zeta > 0.9995f) {
+            final float b = s[1] + omega * d;
+            final float e = (float) Math.exp(-omega * dt);
+            s[0] = target + (d + b * dt) * e;
+            s[1] = (s[1] - omega * b * dt) * e;
+        } else {
+            final float wd = omega * (float) Math.sqrt(1 - zeta * zeta);
+            final float b = (s[1] + zeta * omega * d) / wd;
+            final float e = (float) Math.exp(-zeta * omega * dt);
+            final float cos = (float) Math.cos(wd * dt);
+            final float sin = (float) Math.sin(wd * dt);
+            final float x = (d * cos + b * sin) * e;
+            s[0] = target + x;
+            s[1] = e * wd * (b * cos - d * sin) - zeta * omega * x;
+        }
+    }
+
+    private final float[] sp = new float[2];
+
+    /** glass-tab-bar-motion.ts step(): a period spring; within a hundredth of a unit, and nearly still, it rests. */
+    private boolean period(float[] s, float target, float response, float damping, float dt, float unit) {
+        spring(s, target, (float) (2 * Math.PI / response), damping, dt);
+        final float scale = Math.max(1f, Math.abs(target));
+        final boolean settled = Math.abs(s[0] - target) < 5e-4f * scale && Math.abs(s[1]) < 0.005f * scale;
+        if (settled || (Math.abs(s[0] - target) * unit < 0.01f && Math.abs(s[1]) * unit < 0.2f)) {
+            s[0] = target;
+            s[1] = 0;
+            return false;
+        }
+        return true;
+    }
+
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    /** soft(): past low and high a value goes on only a little further, and ever less. */
+    private static float soft(float x, float low, float high) {
+        final float edge = Math.max(low, Math.min(high, x));
+        final float tail = (high - low) / 3f;
+        return tail > 0 ? edge + tail * (float) Math.tanh((0.55f * (x - edge)) / tail) : edge;
+    }
+
+    private void flexReset() {
+        flexAt = Float.NaN;
+        flexSampled = false;
+        flexSpeed = flexChange = flexSince = 0;
+        flexW = flexH = 1f;
+        flexDrift = vFlexW = vFlexH = vFlexDrift = 0;
+        toW = toH = 1f;
+        toX = 0f;
+    }
+
+    /** createFlex().step: the lens gives way to its own speed (sizes in dp, as the original's px). */
+    private boolean flexStep(float dt, float xPx, float wPx, float hPx) {
+        final float d = Math.max(0.1f, org.telegram.messenger.AndroidUtilities.density);
+        final float xd = xPx / d, w = Math.max(1f, wPx / d), h = Math.max(1f, hPx / d);
+        flexSince += dt;
+        final float drawn = xd + flexDrift * flexW;
+        if (Float.isNaN(flexAt) || flexSince > 0.05f + 1e-9f) {
+            flexSampled = false;
+            flexAt = drawn;
+            flexSpeed = flexChange = flexSince = 0;
+        } else if (flexSince >= 0.4f / 120f) {
+            final float next = flexAt + 0.3f * (drawn - flexAt);
+            final float weight = flexSampled ? 0.3f : 1f;
+            final float now = flexSpeed + weight * ((next - flexAt) / flexSince - flexSpeed);
+            flexChange += weight * ((Math.abs(now) - Math.abs(flexSpeed)) / flexSince - flexChange);
+            flexSpeed = now;
+            flexAt = next;
+            flexSampled = true;
+            flexSince = 0;
+        }
+        sp[0] = flexW; sp[1] = vFlexW;
+        final boolean a = period(sp, toW, toResponse, toDamping, dt, w);
+        flexW = sp[0]; vFlexW = sp[1];
+        sp[0] = flexH; sp[1] = vFlexH;
+        final boolean b = period(sp, toH, toResponse, toDamping, dt, h);
+        flexH = sp[0]; vFlexH = sp[1];
+        sp[0] = flexDrift; sp[1] = vFlexDrift;
+        final boolean c = period(sp, toX, toResponse, toDamping, dt, 1f);
+        flexDrift = sp[0]; vFlexDrift = sp[1];
+        final float t = clamp01((Math.min(w, h) - 37f) / 33f);
+        final float room = 10f + 90f * t;
+        final float low = 0.9f - 0.15f * t;
+        final float high = 1.1f + 0.05f * t;
+        final float push = Math.abs(flexChange) < 0.001f ? 0f : flexChange / (2000f + 500f * t);
+        final float widest = Math.min(high, 1f + room / w);
+        final float thinnest = Math.max(low, 1f - room / h);
+        final float sx = soft(1f + push * (widest - 1f), Math.max(low, 1f - room / w), widest);
+        final float sy = soft(1f + push * (thinnest - 1f), thinnest, Math.min(high, 1f + room / h));
+        toW = sx;
+        toH = sy;
+        // (drift is in dp; getRect works in px)
+        toX = (((1f - sx) * w) / 2f) * (flexSpeed < -0.001f ? -1f : 1f) * d;
+        toResponse = 0.444f + 0.056f * t;
+        toDamping = 0.56f + 0.34f * t;
+        return a || b || c || Math.abs(sx - flexW) > 1e-4f || Math.abs(sy - flexH) > 1e-4f;
+    }
+
+    private boolean flexBending;
+
+    private boolean stepLgui(float dt, long now) {
+        final float d = Math.max(0.1f, org.telegram.messenger.AndroidUtilities.density);
+        final float[] how = mode == MODE_FOLLOW ? TB_FOLLOW : TB_SETTLE;
+        sp[0] = x; sp[1] = vx;
+        final boolean a = period(sp, targetX, how[0], how[1], dt, 1f / d);
+        x = sp[0]; vx = sp[1];
+        sp[0] = w; sp[1] = vw;
+        final boolean b = period(sp, targetW, TB_SIZE[0], TB_SIZE[1], dt, 1f / d);
+        w = sp[0]; vw = sp[1];
+        // let go: up until nearly at its tab, and for TAB_BAR.hang at the least
+        if (dropping && Math.abs(x - targetX) < dp(TB_NEAR_DP) && now - pressTime >= TB_HANG_MS) {
+            dropping = false;
+            liftTarget = 0f;
+        }
+        final boolean raised = liftTarget > 0f;
+        sp[0] = lift; sp[1] = vLift;
+        final boolean c = period(sp, raised ? 1f : 0f, TB_RISE[0], TB_RISE[1], dt, LGUI_LIFT_DP);
+        lift = sp[0]; vLift = sp[1];
+        final float[] clearBy = raised ? TB_RISE : TB_FADE;
+        sp[0] = clear; sp[1] = vClear;
+        final boolean e = period(sp, raised ? 1f : 0f, clearBy[0], clearBy[1], dt, 2f);
+        clear = sp[0]; vClear = sp[1];
+        // weigh(): the bar's hold and release springs (a phone-wide bar: s = 1)
+        final float barS = clamp01((host.getWidth() / d - 44f) / 116f);
+        final boolean holding = swellTarget > 0f;
+        final float resp = holding ? 0.262f + 0.052f * barS : 0.4f - 0.04f * barS;
+        final float damp = holding ? 0.625f : 0.375f + 0.225f * barS;
+        sp[0] = pull; sp[1] = vPull;
+        final boolean f = period(sp, pullTarget, resp, damp, dt, 1f / d);
+        pull = sp[0]; vPull = sp[1];
+        sp[0] = swell; sp[1] = vSwell;
+        final boolean g = period(sp, swellTarget, resp, damp, dt, Math.max(1f, host.getWidth()));
+        swell = sp[0]; vSwell = sp[1];
+        if (raised || c || e || flexBending) {
+            final float lensW = Math.max(0, w) + dp(LGUI_LIFT_DP) * lift;
+            final float lensH = Math.max(1, host.getHeight() - dp(8)) + dp(LGUI_LIFT_DP) * lift;
+            flexBending = flexStep(dt, x, lensW, lensH);
+        } else {
+            flexReset();
+        }
+        jelly = vJelly = 0;
+        final boolean moving = a || b || c || e || f || g || flexBending || dropping;
+        if (moving) {
+            host.postInvalidateOnAnimation();
+        } else {
+            lastFrameTime = 0;
+        }
+        return moving;
     }
 }

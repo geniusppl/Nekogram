@@ -360,4 +360,7 @@
     <string name="LiquidGlassRequires13">Requires Android 13+</string>
     <string name="GlassCardRadius">Chat card corner radius</string>
     <string name="GlassTransparency">Glass transparency</string>
+    <string name="GlassStyle">Glass style</string>
+    <string name="GlassStyleLgui">Liquid Glass UI</string>
+    <string name="GlassStyleFlClash">FlClash</string>
 </resources>

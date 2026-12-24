@@ -45,6 +45,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int glassCardRadiusRow = rowId++;
     private final int glassPreviewRow = rowId++;
     private final int glassTransparencyRow = rowId++;
+    private final int glassStyleRow = rowId++;
 
     private GlassPreviewCell glassPreview;
 
@@ -89,6 +90,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 .setEnabled(NekoGlass.isSupported())
                 .slug("liquidGlass"));
         if (NekoConfig.liquidGlass && NekoGlass.isSupported()) {
+            items.add(TextSettingsCellFactory.of(glassStyleRow, LocaleController.getString(R.string.GlassStyle),
+                    LocaleController.getString(NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH ? R.string.GlassStyleFlClash : R.string.GlassStyleLgui)).slug("glassStyle"));
             items.add(UItem.asShadow(null));
             if (glassPreview == null && getContext() != null) {
                 glassPreview = new GlassPreviewCell(getContext());
@@ -219,6 +222,22 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 NekoConfig.setBottomFilterTabs(i == 1);
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
+            });
+        } else if (id == glassStyleRow) {
+            ArrayList<String> arrayList = new ArrayList<>();
+            ArrayList<Integer> types = new ArrayList<>();
+            arrayList.add(LocaleController.getString(R.string.GlassStyleLgui));
+            types.add(NekoConfig.GLASS_STYLE_LGUI);
+            arrayList.add(LocaleController.getString(R.string.GlassStyleFlClash));
+            types.add(NekoConfig.GLASS_STYLE_FLCLASH);
+            showPopup(arrayList, Math.max(0, types.indexOf(NekoConfig.glassStyle)), item, view, i -> {
+                NekoConfig.setGlassStyle(types.get(i));
+                listView.adapter.update(true);
+                if (glassPreview != null) {
+                    glassPreview.invalidate();
+                }
+                parentLayout.rebuildAllFragmentViews(false, false);
+                showRestartBulletin();
             });
         } else if (id == liquidGlassRow) {
             if (!NekoGlass.isSupported()) {

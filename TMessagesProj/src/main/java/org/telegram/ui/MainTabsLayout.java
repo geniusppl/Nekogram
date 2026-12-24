@@ -766,7 +766,11 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     private final JellyGlassIndicator jelly = NekoGlass.isActive() ? new JellyGlassIndicator(this) : null;
     // FlClash's clear glass lens (prism_ui _GlassLens + _LensContent), API 33+
-    private final Object flclashLens = jelly != null && Build.VERSION.SDK_INT >= 33 ? FlClashLens.create() : null;
+    private final Object flclashLens = jelly != null && Build.VERSION.SDK_INT >= 33 && !jelly.isLgui() ? FlClashLens.create() : null;
+    // glass style "Liquid Glass UI": GlassTabBar's lens (tw.nekomimi.nekogram.glass.LguiTabLens)
+    private final Object lguiLens = jelly != null && Build.VERSION.SDK_INT >= 33 && jelly.isLgui() ? tw.nekomimi.nekogram.glass.LguiTabLens.create() : null;
+    private float lguiLastUp;
+    private View lguiLastSelected;
     private Drawable lensBackdrop;
     private boolean jellyPressed;
     private final RectF jellyRect = new RectF();
@@ -879,13 +883,29 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         jelly.setTarget(targetX, targetW, mode);
         jelly.step();
         applyJellyPress();
-        jelly.getRect(jellyRect, getPaddingTop() + height / 2f, height, dp(FlClashLens.LENS_GROWTH_DP));
+        // (GlassTabBar: the pill is PILL_OVER = 4 short of the bar at top and bottom, and lifts 16 bigger)
+        final float pillHeight = jelly.isLgui() ? Math.max(1f, height - dp(8)) : height;
+        jelly.getRect(jellyRect, getPaddingTop() + height / 2f, pillHeight, dp(FlClashLens.LENS_GROWTH_DP));
         if (jellyRect.height() > getHeight()) {
             jellyRect.inset(0, (jellyRect.height() - getHeight()) / 2f);
         }
         final float r = jellyRect.height() / 2f;
         final float lift = jelly.getLift();
         final int accent = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
+
+        if (jelly.isLgui()) {
+            final boolean dark = Theme.isCurrentThemeDark();
+            final int pill = NekoGlass.lguiPillColor(dark);
+            final float up = jelly.getClear();
+            if (up >= 0.002f && Build.VERSION.SDK_INT >= 33 && lguiLens != null && drawLguiLens(canvas, pillHeight, up, lift, dark, pill)) {
+                lguiLastUp = up;
+                return true;
+            }
+            lguiLastUp = up;
+            NekoGlass.drawLguiPill(canvas, jellyRect, r, pill, 1f);
+            super.dispatchDraw(canvas);
+            return true;
+        }
 
         // prism_ui _Lens: on glass the selection rests as a tinted platter and clears as it lifts
         if (lift < 1f) {
@@ -955,6 +975,47 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
             canvas.restore();
         }
     }
+
+    @androidx.annotation.RequiresApi(api = 33)
+    private boolean drawLguiLens(Canvas canvas, float pillHeight, float up, float size, boolean dark, int pill) {
+        final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
+        if (lens.isFailed() || !canvas.isHardwareAccelerated()) {
+            return false;
+        }
+        final Drawable backdrop = lensBackdrop != null ? lensBackdrop : getBackground();
+        if (backdrop == null) {
+            return false;
+        }
+        final View selected = findSelectedTab();
+        if (lguiLastUp < 0.002f || selected != lguiLastSelected) {
+            // the labels are pictured once as the lens rises (and when the selection changes)
+            lens.invalidateLabels();
+            lguiLastSelected = selected;
+        }
+        final int w = getWidth(), h = getHeight();
+        final int out = lensBackdrop != null ? dp(24) : 0;
+        final float r = jellyRect.height() / 2f;
+        // the tabs outside the lens as they are
+        jellyPath.rewind();
+        jellyPath.addRoundRect(jellyRect, r, r, Path.Direction.CW);
+        canvas.save();
+        canvas.clipOutPath(jellyPath);
+        super.dispatchDraw(canvas);
+        canvas.restore();
+        // and the lens over them: the bar bent round it, the labels magnified in it (tabLens)
+        if (!lens.draw(canvas, w, h, jellyRect, pillHeight, up, size, dark, backdrop, -out, -out, w + out, h + out,
+                pill, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000, 1f, lguiLabelsPainter)) {
+            canvas.save();
+            canvas.clipPath(jellyPath);
+            final float s = 1f + tw.nekomimi.nekogram.glass.JellyGlassIndicator.LGUI_MAGNIFY * size;
+            canvas.scale(s, s, jellyRect.centerX(), jellyRect.centerY());
+            super.dispatchDraw(canvas);
+            canvas.restore();
+        }
+        return true;
+    }
+
+    private final tw.nekomimi.nekogram.glass.LguiTabLens.LabelsPainter lguiLabelsPainter = c -> drawTabsMagnified(c, 1f);
 
     @androidx.annotation.RequiresApi(api = 33)
     private boolean drawFlClashLens(Canvas canvas, float r, float lift, int accent) {

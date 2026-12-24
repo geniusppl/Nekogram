@@ -47,6 +47,16 @@ public final class NekoGlass {
     }
 
     /**
+     * Glass style "Liquid Glass UI" (Settings → 玻璃风格, the default): its shader stands in for
+     * the FlClash look on the bars, the tab lens, popups and floating buttons, and the chat cards
+     * take its card material. False with the switch off, with style FlClash, or once the
+     * shader failed to compile (then everything keeps the FlClash/simple path).
+     */
+    public static boolean isLguiStyle() {
+        return isActive() && NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_LGUI && LguiGlass.isAvailable();
+    }
+
+    /**
      * "Glass transparency" setting (0–100%, default 50 = the original look). Maps a surface's
      * designed fill alpha: 0% → fully opaque, 50% → {@code base}, 100% → no fill (rim/sheen stay).
      */
@@ -230,5 +240,64 @@ public final class NekoGlass {
         }
         drawSheen(canvas, rect, radius, dark, alpha);
         drawRim(canvas, rect, radius, dark, alpha * (0.75f + 0.25f * l));
+    }
+
+    /**
+     * Draws one Liquid Glass UI glass with a Paint shader on any hardware canvas: the canvas of
+     * the shader is {@code area} (body, its light and its shadow inside it), {@code back} what
+     * lies behind in the canvas' coordinates (null for tinted glass). Returns false when the
+     * shader is not there (the caller draws its simple path).
+     */
+    public static final class LguiPainter {
+        private Object shader;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean failed;
+
+        public boolean draw(Canvas canvas, RectF area, Object lens, @Nullable Shader back, @Nullable Shader front) {
+            if (failed || Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated() || area.width() <= 0 || area.height() <= 0) {
+                return false;
+            }
+            try {
+                if (shader == null) {
+                    shader = LguiGlass.create();
+                    if (shader == null) {
+                        failed = true;
+                        return false;
+                    }
+                }
+                final RuntimeShader s = (RuntimeShader) shader;
+                final LguiGlass.Lens m = (LguiGlass.Lens) lens;
+                m.originX = area.left;
+                m.originY = area.top;
+                m.canvasW = area.width();
+                m.canvasH = area.height();
+                LguiGlass.apply(s, m);
+                LguiGlass.setInputs(s, back, front, false);
+                paint.setShader(s);
+                canvas.drawRect(area, paint);
+                return true;
+            } catch (Throwable e) {
+                failed = true;
+                FileLog.e(e);
+                return false;
+            }
+        }
+    }
+
+    /**
+     * GlassTabBar's resting pill (glass-tab-bar.tsx): bg-black/[0.075], on a dark (liquid) bar
+     * bg-white/[0.12]: a flat highlight, the lens shows only while the selection is up.
+     */
+    public static int lguiPillColor(boolean dark) {
+        return dark ? Color.argb(Math.round(0.12f * 255), 255, 255, 255) : Color.argb(Math.round(0.075f * 255), 0, 0, 0);
+    }
+
+    public static void drawLguiPill(Canvas canvas, RectF rect, float radius, int color, float alpha) {
+        if (alpha <= 0f) {
+            return;
+        }
+        pillPaint.setShader(null);
+        pillPaint.setColor(Theme.multAlpha(color, Math.min(1f, alpha)));
+        canvas.drawRoundRect(rect, radius, radius, pillPaint);
     }
 }

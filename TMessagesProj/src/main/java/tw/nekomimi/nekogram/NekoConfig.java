@@ -141,6 +141,10 @@ public class NekoConfig {
     public static boolean liquidGlass = false;
     public static int glassCardRadius = 24;
     public static int glassTransparency = 50;
+    /** Liquid glass look: {@link #GLASS_STYLE_LGUI} (Liquid Glass UI, default) or {@link #GLASS_STYLE_FLCLASH}. */
+    public static final int GLASS_STYLE_LGUI = 0;
+    public static final int GLASS_STYLE_FLCLASH = 1;
+    public static int glassStyle = GLASS_STYLE_LGUI;
     public static boolean tryToOpenAllLinksInIV = false;
     public static boolean unmuteVideosWithVolumeButtons = true;
     public static boolean useSystemEmoji = false;
@@ -251,6 +255,7 @@ public class NekoConfig {
             liquidGlass = preferences.getBoolean("nekoLiquidGlass", false);
             glassCardRadius = preferences.getInt("nekoGlassCardRadius", 24);
             glassTransparency = preferences.getInt("nekoGlassTransparency", 50);
+            glassStyle = preferences.getInt("nekoGlassStyle", GLASS_STYLE_LGUI);
             tryToOpenAllLinksInIV = preferences.getBoolean("tryToOpenAllLinksInIV", false);
             unmuteVideosWithVolumeButtons = preferences.getBoolean("unmuteVideosWithVolumeButtons", true);
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
@@ -292,6 +297,15 @@ public class NekoConfig {
         }
         if (preferences.contains("nameOrder")) {
             object.addProperty("nameOrder", preferences.getInt("nameOrder", 1));
+        }
+        if (preferences.contains("nekoGlassCardRadius")) {
+            object.addProperty("nekoGlassCardRadius", preferences.getInt("nekoGlassCardRadius", 24));
+        }
+        if (preferences.contains("nekoGlassTransparency")) {
+            object.addProperty("nekoGlassTransparency", preferences.getInt("nekoGlassTransparency", 50));
+        }
+        if (preferences.contains("nekoGlassStyle")) {
+            object.addProperty("nekoGlassStyle", preferences.getInt("nekoGlassStyle", GLASS_STYLE_LGUI));
         }
         if (preferences.contains("tabletMode")) {
             object.addProperty("tabletMode", preferences.getInt("tabletMode", TABLET_AUTO));
@@ -482,6 +496,9 @@ public class NekoConfig {
         if (preferences.contains("silenceNonContacts")) {
             object.addProperty("silenceNonContacts", preferences.getBoolean("silenceNonContacts", false));
         }
+        if (preferences.contains("nekoLiquidGlass")) {
+            object.addProperty("nekoLiquidGlass", preferences.getBoolean("nekoLiquidGlass", false));
+        }
         if (preferences.contains("strokeOnViews")) {
             object.addProperty("strokeOnViews", preferences.getBoolean("strokeOnViews", true));
         }
@@ -552,6 +569,15 @@ public class NekoConfig {
         }
         if (object.has("nameOrder")) {
             editor.putInt("nameOrder", object.get("nameOrder").getAsInt());
+        }
+        if (object.has("nekoGlassCardRadius")) {
+            editor.putInt("nekoGlassCardRadius", object.get("nekoGlassCardRadius").getAsInt());
+        }
+        if (object.has("nekoGlassTransparency")) {
+            editor.putInt("nekoGlassTransparency", object.get("nekoGlassTransparency").getAsInt());
+        }
+        if (object.has("nekoGlassStyle")) {
+            editor.putInt("nekoGlassStyle", object.get("nekoGlassStyle").getAsInt());
         }
         if (object.has("tabletMode")) {
             editor.putInt("tabletMode", object.get("tabletMode").getAsInt());
@@ -741,6 +767,9 @@ public class NekoConfig {
         }
         if (object.has("silenceNonContacts")) {
             editor.putBoolean("silenceNonContacts", object.get("silenceNonContacts").getAsBoolean());
+        }
+        if (object.has("nekoLiquidGlass")) {
+            editor.putBoolean("nekoLiquidGlass", object.get("nekoLiquidGlass").getAsBoolean());
         }
         if (object.has("strokeOnViews")) {
             editor.putBoolean("strokeOnViews", object.get("strokeOnViews").getAsBoolean());
@@ -1146,6 +1175,11 @@ public class NekoConfig {
     public static void setGlassCardRadius(int value) {
         glassCardRadius = value;
         preferences.edit().putInt("nekoGlassCardRadius", value).apply();
+    }
+
+    public static void setGlassStyle(int value) {
+        glassStyle = value;
+        preferences.edit().putInt("nekoGlassStyle", value).apply();
     }
 
     public static void setGlassTransparency(int value) {

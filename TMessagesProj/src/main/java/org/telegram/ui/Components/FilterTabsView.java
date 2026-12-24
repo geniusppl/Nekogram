@@ -1726,7 +1726,12 @@ public class FilterTabsView extends FrameLayout {
     // ---------------------------------------------------------------------------------------
 
     private final JellyGlassIndicator jelly = NekoGlass.isActive() ? new JellyGlassIndicator(this) : null;
-    private final Object flclashLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 ? FlClashLens.create() : null;
+    private final Object flclashLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && !jelly.isLgui() ? FlClashLens.create() : null;
+    // glass style "Liquid Glass UI": GlassTabBar's lens (tw.nekomimi.nekogram.glass.LguiTabLens)
+    private final Object lguiLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && jelly.isLgui() ? tw.nekomimi.nekogram.glass.LguiTabLens.create() : null;
+    private final tw.nekomimi.nekogram.glass.LguiTabLens.LabelsPainter lguiLabelsPainter = c -> drawTabsMagnified(c, 1f);
+    private float lguiLastUp;
+    private int lguiLastSelected = -1;
     private final RectF jellyTarget = new RectF();
     private final RectF jellyRect = new RectF();
     private boolean jellyHasTarget;
@@ -1825,16 +1830,49 @@ public class FilterTabsView extends FrameLayout {
             jellyRect.inset(0, (jellyRect.height() - getMeasuredHeight()) / 2f);
         }
         final float lift = jelly.getLift();
+        if (jelly.isLgui()) {
+            // GlassTabBar: a flat pill at rest; once the selection is up the lens draws it (over the tabs)
+            if (lguiLens == null || jelly.getClear() < 0.002f || ((tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens).isFailed()) {
+                NekoGlass.drawLguiPill(canvas, jellyRect, jellyRect.height() / 2f, NekoGlass.lguiPillColor(Theme.isCurrentThemeDark()), listView.getAlpha());
+            }
+            return;
+        }
         if (lift < 1f) {
             NekoGlass.drawPill(canvas, jellyRect, jellyRect.height() / 2f, Theme.getColor(tabLineColorKey, resourcesProvider), 0f, (1f - Math.max(0f, lift)) * listView.getAlpha());
         }
     }
 
     private void drawJellyLens(Canvas canvas) {
+        if (jelly.isLgui()) {
+            final float up = jelly.getClear();
+            if (jellyHasTarget && up >= 0.002f && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
+                drawLguiLens(canvas, up);
+            }
+            lguiLastUp = up;
+            return;
+        }
         if (!jellyHasTarget || jelly.getLift() <= 0.004f || android.os.Build.VERSION.SDK_INT < 33 || flclashLens == null) {
             return;
         }
         drawFlClashLens(canvas);
+    }
+
+    @androidx.annotation.RequiresApi(api = 33)
+    private void drawLguiLens(Canvas canvas, float up) {
+        final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
+        final Drawable backdrop = getBackground();
+        if (lens.isFailed() || backdrop == null || !canvas.isHardwareAccelerated()) {
+            return;
+        }
+        if (lguiLastUp < 0.002f || selectedTabId != lguiLastSelected) {
+            lens.invalidateLabels();
+            lguiLastSelected = selectedTabId;
+        }
+        final boolean dark = Theme.isCurrentThemeDark();
+        final int w = getWidth(), h = getHeight();
+        lens.draw(canvas, w, h, jellyRect, jellyTarget.height(), up, jelly.getLift(), dark, backdrop, 0, 0, w, h,
+            NekoGlass.lguiPillColor(dark), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000,
+            listView.getAlpha(), lguiLabelsPainter);
     }
 
     @androidx.annotation.RequiresApi(api = 33)

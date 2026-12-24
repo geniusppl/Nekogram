@@ -73,6 +73,10 @@ public final class GlassDialogCards {
         final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
         final boolean dark = NekoGlass.isDark(base | 0xFF000000);
         final float a = Math.min(1f, alpha);
+        if (NekoGlass.isLguiStyle()) {
+            drawLguiCard(canvas, rect, radius, a, tint, dark);
+            return;
+        }
 
         // shadow, clipped out of the card so it never darkens the translucent fill
         cardPath.rewind();
@@ -97,6 +101,66 @@ public final class GlassDialogCards {
         }
         NekoGlass.drawSheen(canvas, rect, radius, dark, a);
         NekoGlass.drawRim(canvas, rect, radius, dark, a * (dark ? 0.85f : 1f));
+    }
+
+    // GlassCard of Liquid Glass UI (glass-card.tsx, https://github.com/bilalgursen/liquid-glass, MIT):
+    // TINT 0.85 of white; DARK: tint 0.62 of #282828, a white line at 45% just inside the rim,
+    // 0.95 px wide, and a 0.1 px black outline at 17% on its very edge; light glass draws no line.
+    // SHADOW: '0 16.5px 36px rgba(0, 0, 0, 0.08), 0 26.4px 55.9px rgba(0, 0, 0, 0.08)' (px → dp).
+    private static final float LGUI_TINT = 0.85f;
+    private static final int LGUI_DARK_COLOR = 0xFF282828;
+    private static final float LGUI_DARK_TINT = 0.62f;
+    private static final float LGUI_DARK_BORDER_ALPHA = 0.45f, LGUI_DARK_BORDER_WIDTH = 0.95f;
+    private static final float LGUI_DARK_OUTLINE_ALPHA = 0.17f, LGUI_DARK_OUTLINE_WIDTH = 0.1f;
+    private static final float[][] LGUI_SHADOW = {{16.5f, 36f, 0.08f}, {26.4f, 55.9f, 0.08f}};
+    private static final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    static {
+        linePaint.setStyle(Paint.Style.STROKE);
+    }
+
+    /** CSS blur (px) → Android shadow radius: sigma = blur / 2, Skia's sigma = 0.57735 r + 0.5. */
+    private static float cssShadowRadius(float blurDp) {
+        return Math.max(0.5f, (dpf2(blurDp) / 2f - 0.5f) / 0.57735f);
+    }
+
+    private static void drawLguiCard(Canvas canvas, RectF rect, float radius, float a, int tint, boolean dark) {
+        cardPath.rewind();
+        cardPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
+        canvas.save();
+        if (Build.VERSION.SDK_INT >= 26) {
+            canvas.clipOutPath(cardPath);
+        } else {
+            canvas.clipPath(cardPath, Region.Op.DIFFERENCE);
+        }
+        for (float[] layer : LGUI_SHADOW) {
+            shadowPaint.setColor(0xFF000000);
+            shadowPaint.setShadowLayer(cssShadowRadius(layer[1]), 0, dpf2(layer[0]), Color.argb(Math.round(255 * layer[2] * a), 0, 0, 0));
+            canvas.drawRoundRect(rect, radius, radius, shadowPaint);
+        }
+        canvas.restore();
+
+        fillPaint.setShader(null);
+        fillPaint.setColor(Theme.multAlpha(dark ? LGUI_DARK_COLOR : 0xFFFFFFFF, NekoGlass.fillAlpha(dark ? LGUI_DARK_TINT : LGUI_TINT) * a));
+        canvas.drawRoundRect(rect, radius, radius, fillPaint);
+        if (tint != 0) {
+            fillPaint.setColor(Theme.multAlpha(tint, a));
+            canvas.drawRoundRect(rect, radius, radius, fillPaint);
+        }
+        if (dark) {
+            // the outline on the very edge, the white line just inside it
+            final float ow = Math.max(0.5f, dpf2(LGUI_DARK_OUTLINE_WIDTH));
+            linePaint.setStrokeWidth(ow);
+            linePaint.setColor(Color.argb(Math.round(255 * LGUI_DARK_OUTLINE_ALPHA * a), 0, 0, 0));
+            tmp.set(rect.left + ow / 2f, rect.top + ow / 2f, rect.right - ow / 2f, rect.bottom - ow / 2f);
+            canvas.drawRoundRect(tmp, Math.max(0, radius - ow / 2f), Math.max(0, radius - ow / 2f), linePaint);
+            final float bw = dpf2(LGUI_DARK_BORDER_WIDTH);
+            linePaint.setStrokeWidth(bw);
+            linePaint.setColor(Color.argb(Math.round(255 * LGUI_DARK_BORDER_ALPHA * a), 255, 255, 255));
+            final float in = ow + bw / 2f;
+            tmp.set(rect.left + in, rect.top + in, rect.right - in, rect.bottom - in);
+            canvas.drawRoundRect(tmp, Math.max(0, radius - in), Math.max(0, radius - in), linePaint);
+        }
     }
 
     /** Spacing + card painting under every DialogCell of a dialogs list. */
