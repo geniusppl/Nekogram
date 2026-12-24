@@ -31,6 +31,24 @@ jobs:
           distribution: 'temurin'
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: false
+
+      # ccache: native C/C++ (tgnet, WebRTC, ...) is reused between builds; TMessagesProj/build.gradle picks ccache up from PATH
+      - name: Install ccache
+        run: |
+          sudo apt-get install -y ccache
+          echo "CCACHE_DIR=$HOME/.ccache" >> $GITHUB_ENV
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> $GITHUB_ENV
+          echo "CCACHE_MAXSIZE=3G" >> $GITHUB_ENV
+          echo "CCACHE_COMPRESS=1" >> $GITHUB_ENV
+          echo "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime" >> $GITHUB_ENV
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ccache
+          key: ccache-arm64-${{ github.run_id }}
+          restore-keys: ccache-arm64-
 
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
@@ -97,6 +115,10 @@ jobs:
 
       - name: Build
         run: ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease
+
+      - name: ccache stats
+        if: always()
+        run: ccache -s || true
 
       - name: Verify signing certificate
         run: |
