@@ -3,6 +3,7 @@ package tw.nekomimi.nekogram.glass;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -10,6 +11,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -124,21 +127,141 @@ public final class GlassDialogCards {
         return Math.max(0.5f, (dpf2(blurDp) / 2f - 0.5f) / 0.57735f);
     }
 
-    private static void drawLguiCard(Canvas canvas, RectF rect, float radius, float a, int tint, boolean dark) {
-        cardPath.rewind();
-        cardPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
-        canvas.save();
-        if (Build.VERSION.SDK_INT >= 26) {
-            canvas.clipOutPath(cardPath);
-        } else {
-            canvas.clipPath(cardPath, Region.Op.DIFFERENCE);
-        }
+    /*
+     * Performance (smart-32): the card's CSS shadow is two blurs of ~36 / 56 px (radius ≈ 3 × that
+     * on a 3x screen) reaching ~110dp round every card, cut out of the card by a path clip. Drawn
+     * live, every card paid both blurs + the path clip on every frame the chat list redraws (typing,
+     * online, animated avatars: all the time), which is what made the main screens lag under this
+     * style (FlClash's 7dp shadow does not). The same shadow is now rendered once per card size into
+     * a bitmap (half resolution: the shadow is a blur, nothing sharp is lost; the cut-out baked in)
+     * and drawn with drawBitmap. Same geometry, same colours.
+     */
+    private static final float SHADOW_SCALE = 0.5f;
+    private static final int SHADOW_CACHE = 3;
+    private static final Bitmap[] shadowBitmaps = new Bitmap[SHADOW_CACHE];
+    private static final int[] shadowW = new int[SHADOW_CACHE], shadowH = new int[SHADOW_CACHE], shadowR = new int[SHADOW_CACHE];
+    private static final long[] shadowUsed = new long[SHADOW_CACHE];
+    private static long shadowClock, shadowLastBuiltAt;
+    private static float shadowDensity;
+    private static final Paint shadowBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private static final Paint shadowClearPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final RectF shadowDst = new RectF();
+
+    static {
+        shadowClearPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+    }
+
+    /** How far past the card the shadow reaches (px): 3 sigma of the wider blur + its offset. */
+    private static float shadowMargin() {
+        float m = 0;
         for (float[] layer : LGUI_SHADOW) {
-            shadowPaint.setColor(0xFF000000);
-            shadowPaint.setShadowLayer(cssShadowRadius(layer[1]), 0, dpf2(layer[0]), Color.argb(Math.round(255 * layer[2] * a), 0, 0, 0));
-            canvas.drawRoundRect(rect, radius, radius, shadowPaint);
+            m = Math.max(m, dpf2(layer[1]) / 2f * 3f + dpf2(layer[0]));
         }
-        canvas.restore();
+        return (float) Math.ceil(m + dpf2(2));
+    }
+
+    /** The two shadow layers at alpha 1, cut out of the card, half resolution. Null on failure. */
+    private static Bitmap buildShadow(int w, int h, float radius) {
+        final float s = SHADOW_SCALE;
+        final float m = shadowMargin();
+        final int bw = Math.max(1, (int) Math.ceil((w + 2 * m) * s));
+        final int bh = Math.max(1, (int) Math.ceil((h + 2 * m) * s));
+        try {
+            final Bitmap bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            final Canvas c = new Canvas(bitmap);
+            final RectF card = new RectF(m * s, m * s, (m + w) * s, (m + h) * s);
+            final float r = radius * s;
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(0xFF000000);
+            for (float[] layer : LGUI_SHADOW) {
+                // (no canvas transform: blur and offset given in this bitmap's own px)
+                p.setShadowLayer(Math.max(0.5f, (dpf2(layer[1]) / 2f * s - 0.5f) / 0.57735f), 0, dpf2(layer[0]) * s, Color.argb(Math.round(255 * layer[2]), 0, 0, 0));
+                c.drawRoundRect(card, r, r, p);
+            }
+            // the card itself never darkens its translucent fill (was clipOutPath)
+            c.drawRoundRect(card, r, r, shadowClearPaint);
+            bitmap.prepareToDraw();
+            return bitmap;
+        } catch (Throwable e) {
+            org.telegram.messenger.FileLog.e(e);
+            return null;
+        }
+    }
+
+    /** True when the cached shadow was drawn; false: draw it live. */
+    private static boolean drawCachedShadow(Canvas canvas, RectF rect, float radius, float a) {
+        final int w = Math.round(rect.width()), h = Math.round(rect.height()), rr = Math.round(radius * 4);
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        if (shadowDensity != org.telegram.messenger.AndroidUtilities.density) {
+            shadowDensity = org.telegram.messenger.AndroidUtilities.density;
+            java.util.Arrays.fill(shadowBitmaps, null);
+        }
+        int slot = -1;
+        for (int i = 0; i < SHADOW_CACHE; i++) {
+            if (shadowBitmaps[i] != null && shadowW[i] == w && shadowH[i] == h && shadowR[i] == rr) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            // a card changing size frame after frame (the archive pulling out): draw that one live
+            final long now = android.os.SystemClock.uptimeMillis();
+            if (now - shadowLastBuiltAt < 120) {
+                return false;
+            }
+            shadowLastBuiltAt = now;
+            int lru = 0;
+            for (int i = 0; i < SHADOW_CACHE; i++) {
+                if (shadowBitmaps[i] == null) {
+                    lru = i;
+                    break;
+                }
+                if (shadowUsed[i] < shadowUsed[lru]) {
+                    lru = i;
+                }
+            }
+            final Bitmap bitmap = buildShadow(w, h, radius);
+            if (bitmap == null) {
+                return false;
+            }
+            shadowBitmaps[lru] = bitmap;
+            shadowW[lru] = w;
+            shadowH[lru] = h;
+            shadowR[lru] = rr;
+            slot = lru;
+        }
+        shadowUsed[slot] = ++shadowClock;
+        final Bitmap bitmap = shadowBitmaps[slot];
+        final float m = shadowMargin();
+        final float cx = rect.centerX(), cy = rect.centerY();
+        final float dw = bitmap.getWidth() / SHADOW_SCALE, dh = bitmap.getHeight() / SHADOW_SCALE;
+        // the card's top left sits m px into the bitmap
+        final float left = cx - w / 2f - m, top = cy - h / 2f - m;
+        shadowDst.set(left, top, left + dw, top + dh);
+        shadowBitmapPaint.setAlpha(Math.round(255 * Math.max(0f, Math.min(1f, a))));
+        canvas.drawBitmap(bitmap, null, shadowDst, shadowBitmapPaint);
+        return true;
+    }
+
+    private static void drawLguiCard(Canvas canvas, RectF rect, float radius, float a, int tint, boolean dark) {
+        if (!drawCachedShadow(canvas, rect, radius, a)) {
+            cardPath.rewind();
+            cardPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
+            canvas.save();
+            if (Build.VERSION.SDK_INT >= 26) {
+                canvas.clipOutPath(cardPath);
+            } else {
+                canvas.clipPath(cardPath, Region.Op.DIFFERENCE);
+            }
+            for (float[] layer : LGUI_SHADOW) {
+                shadowPaint.setColor(0xFF000000);
+                shadowPaint.setShadowLayer(cssShadowRadius(layer[1]), 0, dpf2(layer[0]), Color.argb(Math.round(255 * layer[2] * a), 0, 0, 0));
+                canvas.drawRoundRect(rect, radius, radius, shadowPaint);
+            }
+            canvas.restore();
+        }
 
         fillPaint.setShader(null);
         fillPaint.setColor(Theme.multAlpha(dark ? LGUI_DARK_COLOR : 0xFFFFFFFF, NekoGlass.fillAlpha(dark ? LGUI_DARK_TINT : LGUI_TINT) * a));

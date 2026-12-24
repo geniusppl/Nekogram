@@ -43,6 +43,7 @@ import org.telegram.utils.glass.GlassSettings;
 import org.telegram.utils.glass.fade.GlassFadeBlurredDrawable;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceBitmap;
+import tw.nekomimi.nekogram.glass.LguiBackdrop;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.utils.glass.source.GlassSourceWrapped;
@@ -1237,6 +1238,67 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
          * display lists) keeps the picture it has.
          */
         private boolean lguiWant = true;
+        /** The bitmap's own placement (it may be of an earlier, lower-res record). */
+        private float lguiRestScale = 1f, lguiRestTx, lguiRestTy;
+        /*
+         * smart-32: while the page moves the picture is taken at 1 px per dp (lguiLowRes) and
+         * asynchronously (LguiBackdrop.AsyncShot), the bar keeping its last picture until the new
+         * one is back; once the page rests one more at the full 2 px per dp (lguiFullRetake).
+         */
+        private boolean lguiRestLowRes;
+        private boolean lguiForceFull;
+        private LguiBackdrop.AsyncShot lguiAsync;
+        private int lguiShotToken;
+        private int lguiShotW, lguiShotH;
+        private float lguiShotScale = 1f, lguiShotTx, lguiShotTy;
+        private boolean lguiShotLowRes;
+        private boolean lguiFullPosted;
+        /** A 1 px per dp picture was asked for: one at full res is owed once the page rests. */
+        private boolean lguiNeedFull;
+        /** An asked picture not back yet (since lguiRestTakenAt). */
+        private boolean lguiShotPending;
+        private final LguiBackdrop.AsyncShot.Callback lguiShotCallback = (bitmap, token) -> {
+            if (token != lguiShotToken || !isLguiBar()) {
+                return;
+            }
+            lguiShotPending = false;
+            lguiRestBitmap = bitmap;
+            lguiRestW = lguiShotW;
+            lguiRestH = lguiShotH;
+            lguiRestScale = lguiShotScale;
+            lguiRestTx = lguiShotTx;
+            lguiRestTy = lguiShotTy;
+            lguiRestLowRes = lguiShotLowRes;
+            // draw it: record() keeps it (nothing new asked for) and records the bitmap
+            invalidated = true;
+            invalidateSelf();
+        };
+        private final Runnable lguiFullRetake = new Runnable() {
+            @Override
+            public void run() {
+                lguiFullPosted = false;
+                if (!isLguiBar() || !lguiNeedFull) {
+                    return;
+                }
+                final long since = android.os.SystemClock.uptimeMillis() - LguiBackdrop.lastChangeAt();
+                if (since < LguiBackdrop.MOTION_MS) {
+                    postLguiFull(LguiBackdrop.MOTION_MS - since + 10);
+                    return;
+                }
+                lguiForceFull = true;
+                lguiWant = true;
+                invalidated = true;
+                invalidateSelf();
+            }
+        };
+
+        private void postLguiFull(long delay) {
+            if (!lguiFullPosted) {
+                lguiFullPosted = true;
+                org.telegram.messenger.AndroidUtilities.runOnUIThread(lguiFullRetake, Math.max(1, delay));
+            }
+        }
+
         private final Runnable lguiRetake = () -> {
             lguiRetakePosted = false;
             if (isLguiBar()) {
@@ -1369,7 +1431,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
             // Liquid Glass UI on a bar: the material at no more than 2 px per dp (the source's DPR cap)
             final boolean lguiBarNow = isLguiBar();
-            final float lguiScale = lguiBarNow && downsample <= 1 ? Math.max(1f, org.telegram.messenger.AndroidUtilities.density / 2f) : 0f;
+            final long lguiNow = android.os.SystemClock.uptimeMillis();
+            // smart-32: while the page moves (or the bar changes size) 1 px per dp, at rest 2
+            final boolean lguiSizeMoving = (b.width() != lguiLastW || b.height() != lguiLastH)
+                && lguiNow - lguiLastRecordAt < LguiBackdrop.RECAPTURE_MS;
+            final boolean lguiLowRes = lguiBarNow && !lguiForceFull && (LguiBackdrop.isMoving() || lguiSizeMoving);
+            final float lguiScale = lguiBarNow && downsample <= 1
+                ? Math.max(1f, org.telegram.messenger.AndroidUtilities.density / (lguiLowRes ? 1f : 2f)) : 0f;
             if (lguiScale > 1f) {
                 renderNodeFill.setPosition(0, 0,
                     Math.max(1, (int) Math.ceil(b.width() / lguiScale)),
@@ -1422,7 +1490,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
 
             // Liquid Glass UI on a bar: what this record does with the glass (see lguiRestBitmap)
-            final long now = android.os.SystemClock.uptimeMillis();
+            final long now = lguiNow;
             final boolean lguiPictured = lguiBarNow && !lguiRestFailed && Color.alpha(backgroundColor) != 255;
             // the bar changing size frame after frame (an animation): the live glass until it stops
             final boolean lguiLive = lguiPictured
@@ -1489,19 +1557,62 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 // (the node also holds the mip chain right of and below the glass: only the glass is pictured)
                 final int snapW = Math.max(1, Math.min(renderNodeFill.getWidth(), (int) Math.ceil((b.width() - lguiFillTx) / lguiFillScale) + 1));
                 final int snapH = Math.max(1, Math.min(renderNodeFill.getHeight(), (int) Math.ceil((b.height() - lguiFillTy) / lguiFillScale) + 1));
-                rest = tw.nekomimi.nekogram.glass.LguiBackdrop.snapshot(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy);
-                if (rest == null) {
-                    // keep the live glass (smart-29) where the picture cannot be taken
-                    lguiRestFailed = true;
-                } else {
-                    tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
+                // smart-32: asked of a renderer of its own, the bar drawing its last picture until it is back
+                boolean asked = false;
+                final boolean inFlight = lguiShotPending && !lguiWant && now - lguiRestTakenAt < 500;
+                if (inFlight) {
+                    // (asked already, nothing new since: wait for it, the live glass meanwhile)
+                    asked = true;
+                } else if (Build.VERSION.SDK_INT >= 29) {
+                    if (lguiAsync == null) {
+                        lguiAsync = new LguiBackdrop.AsyncShot();
+                    }
+                    if (!lguiAsync.isFailed()) {
+                        asked = lguiAsync.request(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy, ++lguiShotToken, lguiShotCallback);
+                    }
                 }
-                lguiRestTakenAt = now;
-                lguiRestW = b.width();
-                lguiRestH = b.height();
+                if (inFlight) {
+                    rest = lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH ? lguiRestBitmap : null;
+                } else if (asked) {
+                    lguiShotPending = true;
+                    lguiShotW = b.width();
+                    lguiShotH = b.height();
+                    lguiShotScale = lguiFillScale;
+                    lguiShotTx = lguiFillTx;
+                    lguiShotTy = lguiFillTy;
+                    lguiShotLowRes = lguiLowRes;
+                    // the last picture meanwhile (none of this size yet: the live glass, this once)
+                    rest = lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH ? lguiRestBitmap : null;
+                    tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
+                } else {
+                    rest = tw.nekomimi.nekogram.glass.LguiBackdrop.snapshot(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy);
+                    if (rest == null) {
+                        // keep the live glass (smart-29) where the picture cannot be taken
+                        lguiRestFailed = true;
+                    } else {
+                        tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
+                        lguiRestW = b.width();
+                        lguiRestH = b.height();
+                        lguiRestScale = lguiFillScale;
+                        lguiRestTx = lguiFillTx;
+                        lguiRestTy = lguiFillTy;
+                        lguiRestLowRes = lguiLowRes;
+                    }
+                }
+                if (!inFlight) {
+                    lguiRestTakenAt = now;
+                    lguiNeedFull = lguiLowRes;
+                    lguiForceFull = false;
+                }
                 lguiWant = false;
+                if (lguiLowRes) {
+                    // the full picture once the page rests
+                    postLguiFull(LguiBackdrop.MOTION_MS + 10);
+                }
             }
-            lguiRestBitmap = rest;
+            if (!lguiKeep) {
+                lguiRestBitmap = rest != null ? rest : (lguiPictured && !lguiLive ? lguiRestBitmap : null);
+            }
 
             c = renderNode.beginRecording();
             if (Color.alpha(backgroundColor) == 255) {
@@ -1509,8 +1620,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 c.drawColor(backgroundColor);
             } else if (rest != null) {
                 c.save();
-                c.translate(lguiFillTx, lguiFillTy);
-                c.scale(lguiFillScale, lguiFillScale);
+                c.translate(lguiRestTx, lguiRestTy);
+                c.scale(lguiRestScale, lguiRestScale);
                 c.drawBitmap(rest, 0, 0, lguiBitmapPaint);
                 c.restore();
             } else {
@@ -1557,6 +1668,15 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             tw.nekomimi.nekogram.glass.LguiBackdrop.unwatch(lguiBackdropWatcher);
             org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(lguiRetake);
             lguiRetakePosted = false;
+            org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(lguiFullRetake);
+            lguiFullPosted = false;
+            lguiShotToken++;
+            lguiShotPending = false;
+            lguiNeedFull = false;
+            if (lguiAsync != null && Build.VERSION.SDK_INT >= 29) {
+                lguiAsync.release();
+                lguiAsync = null;
+            }
             lguiWant = true;
             invalidated = true;
         }

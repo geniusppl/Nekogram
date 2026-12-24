@@ -30,8 +30,24 @@ public final class LguiBackdrop {
     private LguiBackdrop() {
     }
 
-    /** At most one new picture of the bar's glass in this many ms while the page moves (≈ every 3 frames). */
-    public static final long RECAPTURE_MS = 48;
+    /**
+     * At most one new picture of the bar's glass in this many ms while the page moves (smart-32:
+     * 100, was 48), taken at 1 px per dp then; one at the full 2 px per dp once it rests.
+     */
+    public static final long RECAPTURE_MS = 100;
+    /** The page counts as moving this long after its last change. */
+    public static final long MOTION_MS = 150;
+
+    private static long lastChangeAt;
+
+    /** When the page behind the glass last changed (uptime ms). */
+    public static long lastChangeAt() {
+        return lastChangeAt;
+    }
+
+    public static boolean isMoving() {
+        return android.os.SystemClock.uptimeMillis() - lastChangeAt < MOTION_MS;
+    }
 
     public interface Watcher {
         void onBackdropChanged();
@@ -71,6 +87,7 @@ public final class LguiBackdrop {
     /** What lies behind the glass changed (a scroll, an animation, new content). Cheap: call freely. */
     public static void backdropChanged() {
         generation++;
+        lastChangeAt = android.os.SystemClock.uptimeMillis();
         if (!posted && !watchers.isEmpty()) {
             posted = true;
             AndroidUtilities.runOnUIThread(notifyWatchers);
@@ -119,6 +136,190 @@ public final class LguiBackdrop {
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
+        }
+    }
+
+    /**
+     * smart-32: the picture of the glass taken off the UI thread. {@link #snapshot} renders through
+     * Bitmap.createBitmap(Picture, HARDWARE), which makes a whole new renderer + surface and waits
+     * for the frame on every call: a stall of the UI thread each time the page moved. This keeps one
+     * HardwareRenderer drawing into an ImageReader and hands the frame back as a hardware bitmap
+     * (Bitmap.wrapHardwareBuffer) when the GPU is done; the bar keeps drawing its last picture
+     * until then. Each image stays open while its bitmap may still be drawn (it is closed a moment
+     * after the next one arrives), so its buffer is never drawn into under it.
+     */
+    @RequiresApi(api = 29)
+    public static final class AsyncShot {
+
+        public interface Callback {
+            void onShot(Bitmap bitmap, int token);
+        }
+
+        private static final int MAX_IMAGES = 5;
+        private static final long RETIRE_MS = 250;
+
+        private android.graphics.HardwareRenderer renderer;
+        private android.media.ImageReader reader;
+        private final RenderNode root = new RenderNode("nekoLguiShot");
+        private int w, h;
+        private boolean failed;
+        private int token;
+        private Callback callback;
+        private android.media.Image current;
+        private final ArrayList<android.media.Image> retiring = new ArrayList<>();
+        private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+        public boolean isFailed() {
+            return failed;
+        }
+
+        private void ensure(int w, int h) {
+            if (renderer == null) {
+                renderer = new android.graphics.HardwareRenderer();
+                renderer.setOpaque(false);
+                renderer.setContentRoot(root);
+            }
+            if (reader == null || this.w != w || this.h != h) {
+                if (reader != null) {
+                    // (closing the reader frees its buffers: the bitmaps keep their own reference)
+                    closeImages();
+                    reader.close();
+                }
+                reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, MAX_IMAGES,
+                    android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+                final android.media.ImageReader r = reader;
+                reader.setOnImageAvailableListener(ir -> onImage(r), handler);
+                renderer.setSurface(reader.getSurface());
+                this.w = w;
+                this.h = h;
+            }
+        }
+
+        /**
+         * Asks for a picture of `node` as {@link #snapshot} takes it; `callback` hears it later on
+         * the main thread with `token`. False when it cannot be asked (take it the old way).
+         */
+        public boolean request(RenderNode node, int w, int h, float scale, float tx, float ty, int token, Callback callback) {
+            if (failed || w <= 0 || h <= 0) {
+                return false;
+            }
+            try {
+                ensure(w, h);
+                root.setPosition(0, 0, w, h);
+                final android.graphics.RecordingCanvas c = root.beginRecording(w, h);
+                try {
+                    c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+                    c.save();
+                    c.scale(1f / scale, 1f / scale);
+                    c.translate(-tx, -ty);
+                    c.drawRenderNode(node);
+                    c.restore();
+                } finally {
+                    root.endRecording();
+                }
+                this.token = token;
+                this.callback = callback;
+                final int result = renderer.createRenderRequest().setWaitForPresent(false).syncAndDraw();
+                if ((result & (android.graphics.HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND
+                    | android.graphics.HardwareRenderer.SYNC_CONTEXT_IS_STOPPED
+                    | android.graphics.HardwareRenderer.SYNC_FRAME_DROPPED)) != 0) {
+                    return false;
+                }
+                return true;
+            } catch (Throwable e) {
+                FileLog.e(e);
+                failed = true;
+                release();
+                return false;
+            }
+        }
+
+        private void onImage(android.media.ImageReader r) {
+            if (r != reader) {
+                return;
+            }
+            android.media.Image image = null;
+            try {
+                try {
+                    image = r.acquireLatestImage();
+                } catch (IllegalStateException tooMany) {
+                    closeRetiring();
+                    image = r.acquireLatestImage();
+                }
+                if (image == null) {
+                    return;
+                }
+                final android.hardware.HardwareBuffer buffer = image.getHardwareBuffer();
+                if (buffer == null) {
+                    image.close();
+                    return;
+                }
+                final Bitmap bitmap = Bitmap.wrapHardwareBuffer(buffer, android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB));
+                buffer.close();
+                if (bitmap == null) {
+                    image.close();
+                    return;
+                }
+                if (current != null) {
+                    final android.media.Image old = current;
+                    retiring.add(old);
+                    handler.postDelayed(() -> {
+                        if (retiring.remove(old)) {
+                            old.close();
+                        }
+                    }, RETIRE_MS);
+                }
+                current = image;
+                if (callback != null) {
+                    callback.onShot(bitmap, token);
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+                if (image != null && image != current) {
+                    image.close();
+                }
+            }
+        }
+
+        private void closeRetiring() {
+            for (int i = 0; i < retiring.size(); i++) {
+                try {
+                    retiring.get(i).close();
+                } catch (Throwable ignore) {
+                }
+            }
+            retiring.clear();
+        }
+
+        private void closeImages() {
+            closeRetiring();
+            if (current != null) {
+                try {
+                    current.close();
+                } catch (Throwable ignore) {
+                }
+                current = null;
+            }
+        }
+
+        /** Lets go of the renderer and its images (the bitmaps already handed out stay valid). */
+        public void release() {
+            callback = null;
+            handler.removeCallbacksAndMessages(null);
+            try {
+                closeImages();
+                if (reader != null) {
+                    reader.close();
+                }
+                if (renderer != null) {
+                    renderer.destroy();
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            reader = null;
+            renderer = null;
+            w = h = 0;
         }
     }
 }
