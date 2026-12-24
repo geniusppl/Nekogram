@@ -125,9 +125,6 @@ jobs:
           for apk in TMessagesProj_App/build/outputs/apk/release/*.apk; do
             python3 .github/signing/verify_cert.py "$apk" TMessagesProj/jni/colorado/colorado.h
           done
-          for apk in TMessagesProj_App/build/outputs/apk/release/*.apk; do
-            mv "$apk" "${apk%.apk}-smart-${{ github.run_number }}.apk"
-          done
           rm -f "$RUNNER_TEMP/release.p12"
 
       - name: List outputs
