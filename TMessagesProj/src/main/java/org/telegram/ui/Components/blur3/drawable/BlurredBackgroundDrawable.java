@@ -1302,6 +1302,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 } else {
                     liquidGlassEffect.clearArrow();
                 }
+                liquidGlassEffect.setLguiFloating(lguiFloating);
                 liquidGlassEffect.update(
                     body.width(), body.height(),
                     body.left - b.left, body.top - b.top,
@@ -1318,7 +1319,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             Canvas c;
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui()) {
                 // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
-                liquidGlassEffect.setLguiFloating(lguiFloating);
                 liquidGlassEffect.recordLgui(pc -> {
                     if (downsample > 1) {
                         sourceBounds.set(sL, sT, sR, sB);
