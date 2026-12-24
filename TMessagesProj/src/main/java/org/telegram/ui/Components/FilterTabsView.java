@@ -1307,6 +1307,10 @@ public class FilterTabsView extends FrameLayout {
     BlurredBackgroundDrawable blurredBackgroundDrawable;
 
     public void setBlurredBackground(BlurredBackgroundDrawable drawable) {
+        if (drawable != null) {
+            // Liquid Glass UI: the folder tabs' track is one of the two glasses with the full material
+            drawable.setLguiBar(true);
+        }
         setBackground(blurredBackgroundDrawable = drawable);
     }
 

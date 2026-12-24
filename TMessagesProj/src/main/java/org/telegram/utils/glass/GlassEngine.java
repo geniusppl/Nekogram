@@ -421,6 +421,8 @@ public class GlassEngine {
 
         if (flags != 0 || hasInvalidatedDrawables) {
             if (flags != 0) {
+                // Nekogram, Liquid Glass UI: the bars' glass is a picture of the page, taken again when it changes
+                tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
                 Trace.beginSection("G.Listeners");
                 if (glassInvalidationListener != null) {
                     glassInvalidationListener.onGlassInvalidated(flags);

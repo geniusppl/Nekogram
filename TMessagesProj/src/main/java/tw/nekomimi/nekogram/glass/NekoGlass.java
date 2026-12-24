@@ -243,7 +243,8 @@ public final class NekoGlass {
     }
 
     /**
-     * Draws one Liquid Glass UI glass with a Paint shader on any hardware canvas: the canvas of
+     * Draws one Liquid Glass UI glass with a Paint shader on any hardware canvas (popups, FABs:
+     * the light smart-27 material, LguiRestGlass, since smart-30): the canvas of
      * the shader is {@code area} (body, its light and its shadow inside it), {@code back} what
      * lies behind in the canvas' coordinates (null for tinted glass). Returns false when the
      * shader is not there (the caller draws its simple path).
@@ -259,20 +260,20 @@ public final class NekoGlass {
             }
             try {
                 if (shader == null) {
-                    shader = LguiGlass.create();
+                    shader = LguiRestGlass.create();
                     if (shader == null) {
                         failed = true;
                         return false;
                     }
                 }
                 final RuntimeShader s = (RuntimeShader) shader;
-                final LguiGlass.Lens m = (LguiGlass.Lens) lens;
+                final LguiRestGlass.Lens m = (LguiRestGlass.Lens) lens;
                 m.originX = area.left;
                 m.originY = area.top;
                 m.canvasW = area.width();
                 m.canvasH = area.height();
-                LguiGlass.apply(s, m);
-                LguiGlass.setInputs(s, back, front, false);
+                LguiRestGlass.apply(s, m);
+                LguiRestGlass.setInputs(s, back, front, false);
                 paint.setShader(s);
                 canvas.drawRect(area, paint);
                 return true;

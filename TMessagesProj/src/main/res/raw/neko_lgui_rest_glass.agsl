@@ -1,0 +1,405 @@
+// Nekogram "Liquid Glass" — style "Liquid Glass UI".
+//
+// An AGSL port of the glass fragment shader (FRAGMENT) of Liquid Glass UI's engine.ts
+// (https://liquidglass.onemorethink.dev, https://github.com/bilalgursen/liquid-glass @38ed8b9b),
+// translated line by line with its constants as they stand. Comments are the original's.
+//
+//   MIT License
+//
+//   Copyright (c) 2026 Bilal Abdullah Gürşen
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+//   and associated documentation files (the "Software"), to deal in the Software without
+//   restriction, including without limitation the rights to use, copy, modify, merge, publish,
+//   distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+//   Software is furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all copies or
+//   substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+//   BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+//   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+//   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+//
+// The tab lens (tabProfile / tabField / tabSeen / tabLens) is the source's own port of the optics
+// of github.com/unzoid/liquid-glass (MIT, Copyright (c) 2026 Glass HQ, unzoid, ktiays).
+//
+// Port notes (what differs from WebGL2, nothing else is changed):
+//  - gl_FragCoord (bottom-up) -> fragCoord - uOrigin (top-down, as the original's px).
+//  - textureLod(uBack, st, lod) -> uBack.eval(pixel): AGSL has no mip levels, so a level L is read
+//    as the mean of 4 taps spread over the 2^L device px a texel of that level covers.
+//  - fwidth(dist) -> uDevicePx (one device px in design units: dist is a distance field).
+//  - Kept: one glass (no COHESION neighbours, droplets or blob), no frost picture pass (FROST_PASS),
+//    no bezel bend, no frosted face (GlassSurface). The rim's mirror reads no picture of the
+//    surroundings (around() is the surface colour, as the original without `reflection`).
+//  - The front layer (selected labels) is read from uFront at the same pixel as the backdrop.
+
+uniform shader uBack;
+uniform shader uFront;
+
+// The canvas: its size in device px, and where its top left lies in the coordinates fragCoord
+// is given in.
+uniform float2 uSize;
+uniform float2 uOrigin;
+uniform float2 uCenter, uHalf, uLightDir, uRoom;
+uniform float uUnit, uDevicePx, uBevel, uBodyX, uBand;
+// The body's four corners: top left, top right, bottom right, bottom left. uCorners is their radius,
+// uFieldCorners the radius the bend follows at each.
+uniform float4 uCorners, uFieldCorners;
+uniform float uRim, uCaustic, uInner, uTopRefl, uTopBase, uRimWidth, uFresnel;
+uniform float uShadow, uShadowSoft, uShadowOffset, uShadowFlush;
+uniform float uLightMix, uEdgeClear;
+uniform float3 uSurface, uColor, uBorder;
+uniform float uBorderWidth, uBorderAlpha;
+// An outline: its colour and opacity, and its width.
+uniform float4 uOutline;
+uniform float uOutlineWidth;
+uniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;
+uniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;
+uniform float2 uRadial;
+// uTab: how far the lens is up, its size with it, the magnification, 1 = dark glass.
+uniform float4 uTab;
+// uFaceCast.w: how many CSS px one px of the 78px tab lens takes.
+uniform float4 uFaceCast;
+uniform float4 uGlow;
+uniform float4 uLight;
+uniform float uCssPx;
+uniform float2 uBounce;
+// The cover of the whole draw (the view's own alpha).
+uniform float uAlpha;
+
+// design units -> device px of the canvas, kept inside it (as toUv's clamp)
+float2 toPx(float2 d) {
+  float2 q = d * uUnit;
+  return clamp(q, float2(0.5), uSize - float2(0.5));
+}
+float3 readBack(float2 q) {
+  half4 c = uBack.eval(uOrigin + q);
+  return float3(c.rgb) + (1.0 - float(c.a)) * uSurface;
+}
+float3 backdrop(float2 d, float lod) {
+  float2 q = toPx(d);
+  if (lod < 0.25) return readBack(q);
+  float s = 0.25 * exp2(lod);
+  return 0.25 * (readBack(q + float2(-s, -s)) + readBack(q + float2(s, -s)) + readBack(q + float2(-s, s)) + readBack(q + float2(s, s)));
+}
+float4 front(float2 d) {
+  half4 c = uFront.eval(uOrigin + toPx(d));
+  return float4(c);
+}
+// The lifted lens of a tab bar (GlassTabBar): the optics of github.com/unzoid/liquid-glass (MIT,
+// notice in glass-tab-bar-motion.ts), its numbers as they stand, in CSS px. Two rays per point:
+// the bar and the page behind it pass round the lens, not magnified, pushed out past the rim
+// they were near (so the bar's own edge bends in towards the middle), while the labels on the
+// front layer are magnified and curl in at the rim.
+float tabProfile(float within, float band) {
+  float t = clamp(within / max(band, 1e-4), 0.0, 1.0);
+  return 1.0 - sqrt(t * (2.0 - t));
+}
+// A capsule: the way out at a point, and how far out it is.
+float3 tabField(float2 p, float2 h) {
+  float r = min(h.x, h.y);
+  float2 v = p - clamp(p, r - h, h - r);
+  float l = length(v);
+  return float3(l > 1e-4 ? v / l : float2(0.0, -1.0), l - r);
+}
+float2 tabAt(float2 p) {
+  return uCenter + float2(uBodyX, 0.0) + p * uCssPx * uFaceCast.w;
+}
+float3 tabSeen(float2 p, float2 h) {
+  float3 f = tabField(p, h);
+  if (f.z >= 0.0) return backdrop(tabAt(p), 0.0);
+  float within = -f.z;
+  float size = 2.0 * min(h.x, h.y);
+  float inner = min(60.0, 0.15 * size) * uTab.x * tabProfile(within, min(0.1 * size, 20.0) * uTab.x);
+  float below = 9.0 * uTab.y * tabProfile(within + inner, 36.0);
+  float3 ground = backdrop(tabAt(p + f.xy * (below * uTab.x - inner)), 0.0);
+  float material = 0.2 * size * uTab.x * tabProfile(within, 0.16 * size);
+  float content = 17.5 * uTab.x * tabProfile(within + material, 11.2);
+  float4 label = front(tabAt((p - f.xy * (material + content)) / max(uTab.z, 1e-3)));
+  // (On dark glass the ink takes some of the light behind it.)
+  label.rgb = min(label.rgb + label.a * uTab.w * 0.62 * max(ground - 0.06, 0.0), float3(label.a));
+  return label.rgb + ground * (1.0 - label.a);
+}
+// What the lens shows at a point. (Its light, rim and shadow are the kit's own.)
+float3 tabLens(float2 p) {
+  float2 h = uHalf / (uCssPx * uFaceCast.w);
+  float px = uDevicePx / (uCssPx * uFaceCast.w);
+  float3 f = tabField(p, h);
+  float2 n = f.xy;
+  float depth = max(-f.z, 0.0);
+  float3 seen = tabSeen(p, h);
+  // The colours part along the rim: seven images, each in its share of the spectrum.
+  if (depth < 14.0) {
+    float2 way = float2x2(-0.258819, 0.965926, 0.965926, 0.258819) * n * (2.0 * min(h.x, h.y) * uTab.x / 57.0);
+    float3 w1 = tabSeen(p + way, h);
+    float3 c1 = tabSeen(p - way, h);
+    float3 w2 = tabSeen(p + 2.0 * way, h);
+    float3 c2 = tabSeen(p - 2.0 * way, h);
+    float3 w3 = tabSeen(p + 3.0 * way, h);
+    float3 c3 = tabSeen(p - 3.0 * way, h);
+    float3 parted = float3(
+      (w1.r + 2.0 * w2.r + 3.0 * w3.r) / 6.0,
+      (3.0 * seen.g + 2.0 * (w1.g + c1.g) + w2.g + c2.g) / 9.0,
+      (c1.b + 2.0 * c2.b + 3.0 * c3.b) / 6.0);
+    seen = mix(seen, parted, (1.0 - depth / 14.0) * smoothstep(0.0, px, depth) * uTab.x);
+  }
+  return seen;
+}
+// Frosted glass: the backdrop under a gaussian blur of deviation sigma (design units),
+// gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a
+// mip about as wide as the gap between taps, so the frost stays smooth while the backdrop moves.
+float3 frosted(float2 p, float sigma) {
+  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);
+  float3 sum = float3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 32; i++) {
+    float f = float(i) + 0.5;
+    float r = sqrt(f / 32.0) * 2.5 * sigma;
+    float a = f * 2.39996323;
+    float w = exp(-0.5 * r * r / (sigma * sigma));
+    sum += backdrop(p + r * float2(cos(a), sin(a)), lod) * w;
+    total += w;
+  }
+  return sum / total;
+}
+// The sharp bend: the backdrop at p pushed by bend, its colours split slightly.
+float3 bent(float2 p, float2 bend, float split, float lod) {
+  return float3(
+    backdrop(p + bend * (1.0 + split), lod).r,
+    backdrop(p + bend, lod).g,
+    backdrop(p + bend * (1.0 - split), lod).b);
+}
+float roundRect(float2 p, float2 b, float r) {
+  float2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+// The body: a rounded box with a radius of its own in each corner.
+float bodyRect(float2 p, float4 r) {
+  return roundRect(p, uHalf, p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z));
+}
+// The glass shape (one glass: the body alone).
+float shape(float2 p) {
+  return bodyRect(p - float2(uBodyX, 0.0), uCorners);
+}
+// The body with corners at least as round as the bend is deep (see uBand in main).
+float field(float2 p) {
+  return bodyRect(p - float2(uBodyX, 0.0), uFieldCorners);
+}
+// The reference darkens linear colour; on sRGB values the same factor is k^(1/2.2).
+float dim(float k) { return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2); }
+float3 dim3(float3 k) { return pow(clamp(k, 0.0, 1.0), float3(1.0 / 2.2)); }
+float height(float2 p, float bevel) {
+  float t = pow(clamp(-shape(p) / bevel, 0.0, 1.0), 1.0 / 1.4);
+  return sqrt(1.0 - (1.0 - t) * (1.0 - t));
+}
+// Radial bend (the SVG card's): towards the centre, strongest at the rim, fading over the
+// half size. uRadial is the full bend per axis (design units); uEdgeBand / 0.35 = bendDepth.
+float radialRatio(float d) {
+  return clamp(1.0 - abs(d) / (min(uHalf.x, uHalf.y) * uEdgeBand / 0.35), 0.0, 1.0);
+}
+float2 radialBend(float2 q, float d) {
+  float2 c = q - float2(uBodyX, 0.0);
+  float k = pow(radialRatio(d), uBendCurve) * smoothstep(1.5 * uCssPx, -0.5 * uCssPx, d);
+  return -c / max(length(c), 1e-4) * k * uRadial;
+}
+// Frost after the bend: every tap is bent on its own, and taps outside the glass are left
+// out (the SVG filter saw nothing beyond the card), so the rim keeps its colour.
+float3 frostedRadial(float2 q, float dq, float sigma) {
+  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);
+  float3 sum = float3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 32; i++) {
+    float f = float(i) + 0.5;
+    float r = sqrt(f / 32.0) * 2.5 * sigma;
+    float a = f * 2.39996323;
+    float2 t = q + r * float2(cos(a), sin(a));
+    float dt = shape(t);
+    float w = exp(-0.5 * r * r / (sigma * sigma)) * step(dt, 0.0);
+    sum += backdrop(uCenter + t + radialBend(t, dt), lod) * w;
+    total += w;
+  }
+  return total > 1e-4 ? sum / total : backdrop(uCenter + q + radialBend(q, dq), lod);
+}
+
+half4 main(float2 fragCoord) {
+  float2 px = fragCoord - uOrigin;
+  float2 local = px / uUnit - uCenter;
+  float dist = shape(local);
+
+  float scale = 1.0;
+  float bevel = uBevel;
+  float refract = uRefract;
+  float blurShift = uBlurShift;
+  float shadowAmount = uShadow;
+  float shadowSoft = uShadowSoft;
+  float shadowOffset = uShadowOffset;
+  float ny = local.y / uHalf.y;
+  float nx = (local.x - uBodyX) / uHalf.x;
+  float ly = local.y;
+  float2 lightDir = uLightDir;
+  float3 lineColor = uBorder;
+  float lineAlpha = step(1e-4, uBorderWidth) * uBorderAlpha;
+  float lineWidth = uBorderWidth;
+
+  // Drop shadow: tight + ambient, kept near the glass, faded before the canvas edge.
+  float vFade = smoothstep(-0.1, 0.9, ny) * 0.92 + 0.08;
+  // (uShadowFlush: the shadow is whole from the edge on, with no lighter band between it and the glass.)
+  float outside = mix(smoothstep(-4.0 * scale, 14.0 * scale, dist), 1.0, uShadowFlush);
+  float near = 1.0 - smoothstep(-6.0 * scale, shadowSoft, shape(local - float2(0.0, shadowOffset)));
+  float far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, shape(local - float2(0.0, shadowOffset * 1.6)));
+  // (uRoom: what the canvas keeps at its sides and top for the glass alone. The shadow ends before it.)
+  float border = min(min(px.x - uRoom.x, px.y - uRoom.y), min(uSize.x - px.x - uRoom.x, uSize.y - px.y));
+  float sh = clamp((near + far) * shadowAmount * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);
+  float4 outsideCol = float4(0.0, 0.0, 0.0, 1.0 - dim(1.0 - sh));
+
+  // Glow: its strength here. It stays inside the glass.
+  float glowAt = 0.0;
+  if (uGlow.w > 0.0) {
+    float2 gd = (local - uGlow.xy) / max(uGlow.z, 1.0);
+    glowAt = uGlow.w * exp(-dot(gd, gd));
+  }
+
+  // Outside the glass the shadow is the whole pixel: about half of every canvas
+  // stops here, before the bevel, the bend and the light are worked out.
+  float aa = max(uDevicePx, 1e-4);
+  float mask = 1.0 - smoothstep(-aa, aa, dist);
+  float cover = 1.0;
+  if (mask <= 0.0) {
+    return half4(outsideCol * uAlpha);
+  }
+
+  float lit = 1.0;
+  float own = 0.0;
+  float frostCover = uFrost;
+  float frostBlur = uFrostBlur;
+  float bendCurve = uBendCurve;
+  float edgeBand = uEdgeBand;
+
+  // Surface normal from the bevel height field.
+  float e = 1.25 * scale;
+  float h = height(local, bevel);
+  float2 grad = float2(height(local + float2(e, 0.0), bevel) - h, height(local + float2(0.0, e), bevel) - h) / e;
+  float3 normal = normalize(float3(-grad * 42.0 * scale, 1.0));
+  float depth = clamp(1.0 - h, 0.0, 1.0);
+  float edge = 1.0 - smoothstep(0.0, bevel * edgeBand, -dist);
+  float2 dir = normalize(float2(shape(local + float2(e, 0.0)) - dist, shape(local + float2(0.0, e)) - dist) + 1e-6);
+
+  float3 glass;
+  if (uTab.x > 0.0) {
+    glass = tabLens((local - float2(uBodyX, 0.0)) / (uCssPx * uFaceCast.w));
+  } else if (uTextured > 0.5 && (uRadial.x > 0.0 || uRadial.y > 0.0)) {
+    // Radial bend, then frost: the old SVG card's rim.
+    float ratio = radialRatio(dist);
+    float sharpLod = max(uBlurShift, 0.0);
+    if (uFrostBlur > 0.0 && dist < 1.0) {
+      float3 frost = frostedRadial(local, dist, uFrostBlur * mix(1.0, uFrostEdge, pow(ratio, 1.3)));
+      glass = uFrostMix < 1.0 ? mix(bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod), frost, uFrostMix) : frost;
+    } else {
+      glass = bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod);
+    }
+    if (uSaturation != 1.0) glass = max(mix(float3(dot(glass, float3(0.2126, 0.7152, 0.0722))), glass, uSaturation), 0.0);
+  } else if (uTextured > 0.5) {
+    // Refraction: magnify the middle, bend inwards at the rim, split colours slightly.
+    // A lens with square corners (uBand > 0) bends deeper than its corner radius. The
+    // bend then follows a shape whose corners are at least that round: on the real
+    // shape its direction would break along the diagonals. Mask and light keep the real shape.
+    float bendEdge = edge;
+    float2 bendDir = dir;
+    if (uBand > 0.0) {
+      float fd = field(local);
+      bendDir = normalize(float2(field(local + float2(e, 0.0)) - fd, field(local + float2(0.0, e)) - fd) + 1e-6);
+      bendEdge = 1.0 - smoothstep(0.0, uBand, -fd);
+    }
+    float2 magnified = local / (uMag * h + 1.0);
+    float2 bend = -bendDir * refract * pow(bendEdge, bendCurve);
+    float split = uDisp * 0.35 * (1.0 - own);
+    float lod = max(mix(uBlurCenter, uBlurEdge, pow(bendEdge, 1.3)) + blurShift, 0.0);
+    float2 at = uCenter + magnified;
+    if (frostBlur > 0.0 && dist < 1.0) {
+      // Frosted (inside the glass only: outside, nothing of it shows). The frost hides the
+      // colour split, so one bent point is enough; uFrostMix lets the sharp bend show through.
+      float3 frost = frosted(at + bend, frostBlur * mix(1.0, uFrostEdge, pow(bendEdge, 1.3)));
+      glass = uFrostMix < 1.0 ? mix(bent(at, bend, split, lod), frost, uFrostMix) : frost;
+    } else {
+      glass = bent(at, bend, split, lod);
+    }
+    // Vibrancy: what shows through, more (or less) saturated.
+    float vivid = uSaturation;
+    if (vivid != 1.0) glass = max(mix(float3(dot(glass, float3(0.2126, 0.7152, 0.0722))), glass, vivid), 0.0);
+  } else {
+    // Tinted glass: its own colour in the middle, thinning towards the rim.
+    glass = mix(uSurface, uColor, 1.0 - edge * uEdgeClear);
+  }
+
+  // Top reflection.
+  float top = ((1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * uTopRefl * 0.6 + uTopBase) * lit;
+  float3 topDim = dim3(1.0 - float3(1.0, 1.0, 0.72) * top);
+  glass *= topDim;
+
+  // Frosted resting state: a still lens is the flat highlight colour.
+  glass = mix(glass, uColor, frostCover * step(0.5, uTextured));
+
+  // Inner shading: just inside the rim, a wide band on the left, a deep ring.
+  float up = clamp(-dir.y, 0.0, 1.0);
+  float right = clamp(dir.x, 0.0, 1.0);
+  float left = clamp(-dir.x, 0.0, 1.0);
+  float down = clamp(dir.y, 0.0, 1.0);
+  float inner = uInner * lit;
+  float innerBand = smoothstep(bevel * -0.19, bevel * -0.024, dist);
+  glass *= dim(1.0 - innerBand * (up + left * 0.6 + right * 0.3 + down * 0.15) * inner * 2.2);
+  float deepBand = smoothstep(bevel * -0.73, bevel * -0.13, dist);
+  glass *= dim(1.0 - deepBand * left * inner * 2.0);
+  float hx = (dist + bevel * 0.45) / (bevel * 0.26);
+  float ring = exp(-hx * hx);
+  glass *= dim(1.0 - ring * (right * 0.9 + up * 0.5 + left * 0.4 + down * 0.3) * inner * 1.5);
+
+  // Rim light + fresnel; leans a little towards the cursor when there is one.
+  float fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0);
+  float rimW = max(uDevicePx * 1.1, scale) * uRimWidth;
+  float rimLine = 1.0 - smoothstep(0.0, rimW * 1.6, abs(dist + rimW * 1.8));
+  float fall = exp(-(ly / (30.0 * scale)) * (ly / (30.0 * scale)));
+  float studio = right * right * fall * 0.9 + down * down * 0.2 + left * left * 0.55;
+  float lightCos = dot(dir, lightDir);
+  float facing = clamp(lightCos, 0.0, 1.0);
+  float away = clamp(-lightCos, 0.0, 1.0);
+  float aimed = facing * facing * 0.9 + away * away * 0.55;
+  float lean = uLightMix * 0.4;
+  float rimDir = mix(studio, aimed, lean);
+  float frontLit = mix(right, facing, lean);
+  float back = mix(left, away, lean);
+  // The light is white where it lands; the far side and the bottom are lit by what bounces back
+  // from the surroundings, and take their colour (white from anything dark or grey).
+  // (Without a picture of the surroundings what is seen is the surface colour.)
+  float3 seen = uSurface;
+  float seenMax = max(max(seen.r, seen.g), seen.b);
+  float3 bounce = mix(float3(1.0), seen / max(seenMax, 1e-3), smoothstep(0.08, 0.5, seenMax) * uBounce.y);
+  float3 rimCol = mix(float3(1.0), bounce, down * 0.6);
+  rimCol = mix(rimCol, bounce * uBounce.x, back * 0.85);
+  glass += rimCol * (rimLine * rimDir * uRim + fresnel * frontLit * uFresnel * step(0.001, uRim)) * lit;
+
+  // Glow: light let in at one point, fading smoothly with distance.
+  float glassL = max(dot(glass, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+  float glowHere = glowAt;
+  glass *= pow(glassL, 1.0 / (1.0 + glowHere)) / glassL;
+
+  // Pointer light (LIGHT): white laid over the glass, strongest where the press landed and falling
+  // off evenly to nothing at its radius. (uLight: its centre, its radius, how white.)
+  float white = uLight.w > 0.0 ? uLight.w * max(1.0 - length(local - uLight.xy) / max(uLight.z, 1e-3), 0.0) : 0.0;
+  if (white > 0.0) glass = mix(glass, float3(1.0), min(white, 1.0));
+
+  // Caustic: warm light gathering inside the bottom edge.
+  glass += float3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;
+
+  // Bordered body (outline buttons): a flat line just inside the edge.
+  glass = mix(glass, lineColor, smoothstep(-lineWidth - aa, -lineWidth + aa, dist) * lineAlpha);
+  // An outline on the very edge, over that line: what is left of the line shows just inside it.
+  if (uOutlineWidth > 0.0) glass = mix(glass, uOutline.rgb, smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a);
+
+  float4 col = mix(outsideCol, float4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);
+  // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.
+  float4 fg = front(px / uUnit) * mask * cover * uFrost * step(0.5, uTextured);
+  return half4((fg + col * (1.0 - fg.a)) * uAlpha);
+}

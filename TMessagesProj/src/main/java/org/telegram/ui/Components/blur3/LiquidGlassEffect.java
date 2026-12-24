@@ -26,6 +26,14 @@ public class LiquidGlassEffect {
     /** Glass style "Liquid Glass UI": res/raw/neko_lgui_glass.agsl (its input is "uBack"). */
     private final boolean lgui;
     private final tw.nekomimi.nekogram.glass.LguiGlass.Lens lguiLens;
+    /**
+     * Glass style "Liquid Glass UI" on a glass that is not the tab bar or the folder tabs: the
+     * smart-27 material (res/raw/neko_lgui_rest_glass.agsl), much lighter than the full one.
+     */
+    private final boolean lguiRest;
+    private final tw.nekomimi.nekogram.glass.LguiRestGlass.Lens restLens;
+    /** Screen px in a px of the node for the full material (0 = the downsample). */
+    private float lguiScale;
     /** Liquid Glass UI: the mip chain of the page's picture the shader reads (textureLod). */
     private final tw.nekomimi.nekogram.glass.LguiGlass.Atlas lguiAtlas;
     /** Liquid Glass UI: the glass stands off the page (a tab bar), and casts the deeper shadow. */
@@ -39,15 +47,26 @@ public class LiquidGlassEffect {
     private float[] effectPoolCenterY;
 
     public LiquidGlassEffect(RenderNode node) {
+        this(node, true);
+    }
+
+    /** @param lguiBar the glass is the tab bar or the folder tabs: the only ones with the full Liquid Glass UI material. */
+    public LiquidGlassEffect(RenderNode node, boolean lguiBar) {
         this.node = node;
         // Nekogram: the Liquid Glass master switch swaps in the KunBox-like optics shader
         neko = tw.nekomimi.nekogram.glass.NekoGlass.isActive();
-        final RuntimeShader lguiShader = neko && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle() ? tw.nekomimi.nekogram.glass.LguiGlass.create() : null;
+        final boolean lguiStyle = neko && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle();
+        final RuntimeShader lguiShader = lguiStyle && lguiBar ? tw.nekomimi.nekogram.glass.LguiGlass.create() : null;
         lgui = lguiShader != null;
         lguiLens = lgui ? new tw.nekomimi.nekogram.glass.LguiGlass.Lens() : null;
         lguiAtlas = lgui ? new tw.nekomimi.nekogram.glass.LguiGlass.Atlas() : null;
+        final RuntimeShader restShader = lguiStyle && !lgui ? tw.nekomimi.nekogram.glass.LguiRestGlass.create() : null;
+        lguiRest = restShader != null;
+        restLens = lguiRest ? new tw.nekomimi.nekogram.glass.LguiRestGlass.Lens() : null;
         if (lgui) {
             shader = plainShader = lguiShader;
+        } else if (lguiRest) {
+            shader = plainShader = restShader;
         } else if (neko) {
             shader = plainShader = tw.nekomimi.nekogram.glass.NekoGlass.createShader();
         } else {
@@ -65,8 +84,13 @@ public class LiquidGlassEffect {
         lguiFloating = floating;
     }
 
+    /** The full material works at this many screen px per px of the node (DPR cap), 0 = the downsample. */
+    public void setLguiScale(float scale) {
+        lguiScale = scale;
+    }
+
     private String inputName() {
-        return lgui ? "uBack" : "img";
+        return lgui || lguiRest ? "uBack" : "img";
     }
 
     private int downsample;
@@ -138,9 +162,10 @@ public class LiquidGlassEffect {
         }
 
         if (lgui) {
-            updateLgui(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, downsample);
-            lguiCenterX = (bodyX + width / 2 - nodeOffsetX) / downsample;
-            lguiCenterY = (bodyY + height / 2 - nodeOffsetY) / downsample;
+            final float s = lguiScale > 0 ? lguiScale : downsample;
+            updateLgui(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, s);
+            lguiCenterX = (bodyX + width / 2 - nodeOffsetX) / s;
+            lguiCenterY = (bodyY + height / 2 - nodeOffsetY) / s;
             lguiDownsample = downsample;
             return;
         }
@@ -159,8 +184,8 @@ public class LiquidGlassEffect {
             arrowChanged
         ) {
             arrowChanged = false;
-            if (lgui) {
-                updateLgui(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, downsample);
+            if (lguiRest) {
+                updateRest(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, downsample);
                 this.foregroundColor = foregroundColor;
                 this.downsample = downsample;
                 this.width = width;
@@ -174,7 +199,7 @@ public class LiquidGlassEffect {
                 this.index = index;
             }
             // Nekogram glass shader has no arrow: keep its plain lens
-            if (lgui) {
+            if (lguiRest) {
                 // (set above)
             } else if (arrowHeight > 0 && !neko) {
                 if (arrowShader == null) {
@@ -184,7 +209,7 @@ public class LiquidGlassEffect {
             } else {
                 shader = plainShader;
             }
-            if (!lgui) {
+            if (!lguiRest) {
             this.foregroundColor = foregroundColor;
 
             final float a = Color.alpha(foregroundColor) / 255f;
@@ -237,14 +262,14 @@ public class LiquidGlassEffect {
             : effectPool.length - 1;
         RenderEffect phaseEffect = effectPool[effectIndex];
         if (phaseEffect == null || effectPoolCenterX[effectIndex] != centerX || effectPoolCenterY[effectIndex] != centerY) {
-            if (lgui) {
+            if (lguiRest) {
                 // the canvas reaches as far past the body's centre as the body does
-                lguiLens.cx = centerX;
-                lguiLens.cy = centerY;
-                lguiLens.canvasW = centerX + width / 2f / downsample + 1f;
-                lguiLens.canvasH = centerY + height / 2f / downsample + 1f;
-                tw.nekomimi.nekogram.glass.LguiGlass.apply(shader, lguiLens);
-                tw.nekomimi.nekogram.glass.LguiGlass.setInputs(shader, null, null, true);
+                restLens.cx = centerX;
+                restLens.cy = centerY;
+                restLens.canvasW = centerX + width / 2f / downsample + 1f;
+                restLens.canvasH = centerY + height / 2f / downsample + 1f;
+                tw.nekomimi.nekogram.glass.LguiRestGlass.apply(shader, restLens);
+                tw.nekomimi.nekogram.glass.LguiRestGlass.setInputs(shader, null, null, true);
             } else {
                 shader.setFloatUniform("center", centerX, centerY);
             }
@@ -265,7 +290,7 @@ public class LiquidGlassEffect {
      * frosted face over the sharp picture of the page, frosted by the face's own 10px, its rim
      * catching the colour round it. In the shader's node pixels (1 / downsample of the screen's).
      */
-    private void updateLgui(float width, float height, float rlt, float rrt, float rrb, float rlb, int foregroundColor, int downsample) {
+    private void updateLgui(float width, float height, float rlt, float rrt, float rrb, float rlb, int foregroundColor, float downsample) {
         final float scale = 1f / downsample;
         final tw.nekomimi.nekogram.glass.LguiGlass.Lens m = lguiLens.reset();
         m.dpr = Math.max(0.1f, AndroidUtilities.density) * scale;
@@ -279,6 +304,24 @@ public class LiquidGlassEffect {
         m.radius = r * scale;
         m.color = foregroundColor | 0xFF000000;
         m.surface = page;
+    }
+
+    /**
+     * glass-layer.tsx at rest over the bar's (already blurred) backdrop, as smart-27 drew it: tint
+     * cover = the glass colour's alpha, in the shader's node pixels (1 / downsample of the
+     * screen's). No drop shadow: the node ends at the glass.
+     */
+    private void updateRest(float width, float height, float rlt, float rrt, float rrb, float rlb, int foregroundColor, int downsample) {
+        final float scale = 1f / downsample;
+        final tw.nekomimi.nekogram.glass.LguiRestGlass.Lens m = restLens.reset();
+        final float r = Math.min(Math.min(rlt, rrt), Math.min(rrb, rlb));
+        m.restGlass(height * scale, r * scale, Color.alpha(foregroundColor) / 255f);
+        m.shadow = 0f;
+        m.hx = width / 2f * scale;
+        m.hy = height / 2f * scale;
+        m.radius = r * scale;
+        m.color = foregroundColor | 0xFF000000;
+        m.surface = foregroundColor | 0xFF000000;
     }
 
     /**

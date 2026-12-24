@@ -170,9 +170,9 @@ public final class GlassPopup {
             matrix.postTranslate(blurX - loc[0], blurY - loc[1]);
             blurShader.setLocalMatrix(matrix);
             if (lguiLens == null) {
-                lguiLens = new LguiGlass.Lens();
+                lguiLens = new LguiRestGlass.Lens();
             }
-            final LguiGlass.Lens m = ((LguiGlass.Lens) lguiLens).reset();
+            final LguiRestGlass.Lens m = ((LguiRestGlass.Lens) lguiLens).reset();
             m.restGlass(rect.height(), r, NekoGlass.fillAlpha(NekoGlass.isDark(base) ? 0.62f : 0.66f));
             area.set(bounds);
             m.cx = rect.centerX() - area.left;
@@ -431,9 +431,9 @@ public final class GlassPopup {
      */
     private static boolean drawLguiFab(Canvas canvas, RectF rect, float r, int fillColor, float fillAlpha, boolean pressed, boolean shadow) {
         if (fabLens == null) {
-            fabLens = new LguiGlass.Lens();
+            fabLens = new LguiRestGlass.Lens();
         }
-        final LguiGlass.Lens m = ((LguiGlass.Lens) fabLens).reset();
+        final LguiRestGlass.Lens m = ((LguiRestGlass.Lens) fabLens).reset();
         m.restGlass(rect.height(), r, 0f);
         m.textured = false;
         if (!shadow) {
@@ -450,7 +450,7 @@ public final class GlassPopup {
         m.surface = Theme.getColor(Theme.key_windowBackgroundWhite) | 0xFF000000;
         m.alpha = NekoGlass.fillAlpha(fillAlpha);
         if (pressed) {
-            LguiGlass.pressLight(m, 1f);
+            LguiRestGlass.pressLight(m, 1f);
         }
         return fabPainter.draw(canvas, fabArea, m, null, null);
     }

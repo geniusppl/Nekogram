@@ -741,8 +741,19 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
     /** Liquid Glass UI: the glass stands off the page (a tab bar): its face casts the deeper shadow. */
     private boolean lguiFloating;
+    /**
+     * Liquid Glass UI: the glass is the bottom tab bar or the folder tabs, the only glass that wears
+     * the full material; every other glass keeps the smart-27 one (LguiRestGlass).
+     */
+    private boolean lguiBar;
 
     public void setLguiFloating(boolean floating) {
+        if (floating && !lguiBar) {
+            lguiBar = true;
+            if (impl != null) {
+                impl.invalidate();
+            }
+        }
         if (lguiFloating != floating) {
             lguiFloating = floating;
             if (impl != null) {
@@ -751,6 +762,20 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             invalidateSelf();
         }
     }
+
+    /** Liquid Glass UI: this glass is a bar (the tab bar, the folder tabs) and wears the full material. */
+    public void setLguiBar(boolean bar) {
+        if (lguiBar != bar) {
+            lguiBar = bar;
+            if (impl != null) {
+                impl.invalidate();
+            }
+            invalidateSelf();
+        }
+    }
+
+    /** Liquid Glass UI: the page behind changed, the bar's picture of its glass may be taken again. */
+    private final tw.nekomimi.nekogram.glass.LguiBackdrop.Watcher lguiBackdropWatcher = this::invalidateSelf;
 
     private boolean liquidGlassEffectAllowed;
     private int glassSettingsGeneration = GlassEngine.getGlassSettingsGenerationId();
@@ -1174,7 +1199,40 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private final RenderNode renderNodeFill = new RenderNode("BlurredFill");
         private final Paint paintShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LiquidGlassEffect liquidGlassEffect;
+        /** The bar-ness the effect was made for (see lguiBar). */
+        private boolean liquidGlassEffectBar;
         private boolean invalidated = true;
+
+        /*
+         * Liquid Glass UI on a bar: its glass is rendered once into a bitmap (rest glass) at ≤ 2 px
+         * per dp, and the bitmap drawn, so that the heavy material does not run again on every frame
+         * the page moves behind it. Taken again when the page changed (LguiBackdrop), at most every
+         * RECAPTURE_MS, and once more when it rests.
+         */
+        private Bitmap lguiRestBitmap;
+        private int lguiRestGeneration;
+        private long lguiRestTakenAt;
+        private boolean lguiRestFailed;
+        private boolean lguiRecapturePosted;
+        private float lguiFillScale = 1f, lguiFillTx, lguiFillTy;
+        private final Paint lguiBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private long lguiLastRecordAt;
+        private boolean lguiSettlePosted;
+        private final Runnable lguiSettle = () -> {
+            lguiSettlePosted = false;
+            if (lguiRestBitmap == null && isLguiBar()) {
+                invalidated = true;
+                invalidateSelf();
+            }
+        };
+        private final Runnable lguiRecapture = () -> {
+            lguiRecapturePosted = false;
+            invalidateSelf();
+        };
+
+        private boolean isLguiBar() {
+            return liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui();
+        }
         private boolean clipToOutline = true;
         private final RectF sourceBounds = new RectF();
 
@@ -1224,7 +1282,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 return;
             }
             if (enabled) {
-                liquidGlassEffect = new LiquidGlassEffect(renderNodeFill);
+                liquidGlassEffect = new LiquidGlassEffect(renderNodeFill, liquidGlassEffectBar = lguiBar);
             } else {
                 liquidGlassEffect = null;
                 renderNodeFill.setRenderEffect(null);
@@ -1256,6 +1314,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         @Override
         void record() {
             invalidated = false;
+            if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffectBar != lguiBar) {
+                renderNodeFill.setRenderEffect(null);
+                liquidGlassEffect = new LiquidGlassEffect(renderNodeFill, liquidGlassEffectBar = lguiBar);
+                lguiRestBitmap = null;
+            }
             final Rect b = boundProps.boundsWithPadding;
             final float sL = b.left + getSourceOffsetX();
             final float sT = b.top + getSourceOffsetY();
@@ -1277,12 +1340,27 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 originY = sT;
                 renderNodeFill.setPosition(0, 0, b.width(), b.height());
             }
+            // Liquid Glass UI on a bar: the material at no more than 2 px per dp (the source's DPR cap)
+            final boolean lguiBarNow = isLguiBar();
+            final float lguiScale = lguiBarNow && downsample <= 1 ? Math.max(1f, org.telegram.messenger.AndroidUtilities.density / 2f) : 0f;
+            if (lguiScale > 1f) {
+                renderNodeFill.setPosition(0, 0,
+                    Math.max(1, (int) Math.ceil(b.width() / lguiScale)),
+                    Math.max(1, (int) Math.ceil(b.height() / lguiScale)));
+            }
+            final float fillScale = lguiScale > 1f ? lguiScale : downsample;
             renderNodeFill.setPivotX(0f);
             renderNodeFill.setPivotY(0f);
-            renderNodeFill.setScaleX(downsample);
-            renderNodeFill.setScaleY(downsample);
+            renderNodeFill.setScaleX(fillScale);
+            renderNodeFill.setScaleY(fillScale);
             renderNodeFill.setTranslationX(originX - sL);
             renderNodeFill.setTranslationY(originY - sT);
+            lguiFillScale = fillScale;
+            lguiFillTx = originX - sL;
+            lguiFillTy = originY - sT;
+            if (lguiBarNow && Build.VERSION.SDK_INT >= 33) {
+                liquidGlassEffect.setLguiScale(lguiScale > 1f ? lguiScale : 0f);
+            }
 
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33) {
                 final RectF body = boundProps.body;
@@ -1320,7 +1398,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui()) {
                 // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
                 liquidGlassEffect.recordLgui(pc -> {
-                    if (downsample > 1) {
+                    if (lguiScale > 1f) {
+                        pc.save();
+                        pc.scale(1f / lguiScale, 1f / lguiScale);
+                        pc.translate(-sL, -sT);
+                        source.draw(pc, sL, sT, sR, sB);
+                        pc.restore();
+                    } else if (downsample > 1) {
                         sourceBounds.set(sL, sT, sR, sB);
                         ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(pc, sourceBounds, downsample, originX, originY);
                     } else {
@@ -1344,10 +1428,42 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             renderNodeFill.endRecording();
             }
 
+            // Liquid Glass UI on a bar: the picture of its glass, taken now (see lguiRestBitmap)
+            Bitmap rest = null;
+            final long now = android.os.SystemClock.uptimeMillis();
+            // records one after another (the bar moving, an animation): live glass until they stop
+            final boolean burst = now - lguiLastRecordAt < tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS;
+            lguiLastRecordAt = now;
+            if (lguiBarNow && burst && !lguiRestFailed && !lguiSettlePosted) {
+                lguiSettlePosted = true;
+                org.telegram.messenger.AndroidUtilities.runOnUIThread(lguiSettle, tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS + 16);
+            }
+            if (lguiBarNow && !burst && !lguiRestFailed && Color.alpha(backgroundColor) != 255) {
+                // (the node also holds the mip chain right of and below the glass: only the glass is pictured)
+                final int snapW = Math.max(1, Math.min(renderNodeFill.getWidth(), (int) Math.ceil((b.width() - lguiFillTx) / lguiFillScale) + 1));
+                final int snapH = Math.max(1, Math.min(renderNodeFill.getHeight(), (int) Math.ceil((b.height() - lguiFillTy) / lguiFillScale) + 1));
+                rest = tw.nekomimi.nekogram.glass.LguiBackdrop.snapshot(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy);
+                if (rest == null) {
+                    // keep the live glass (smart-29) where the picture cannot be taken
+                    lguiRestFailed = true;
+                } else {
+                    tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
+                }
+                lguiRestGeneration = tw.nekomimi.nekogram.glass.LguiBackdrop.generation();
+                lguiRestTakenAt = now;
+            }
+            lguiRestBitmap = rest;
+
             c = renderNode.beginRecording();
             if (Color.alpha(backgroundColor) == 255) {
                 // nothing shows through an opaque tint (the glass without blur)
                 c.drawColor(backgroundColor);
+            } else if (rest != null) {
+                c.save();
+                c.translate(lguiFillTx, lguiFillTy);
+                c.scale(lguiFillScale, lguiFillScale);
+                c.drawBitmap(rest, 0, 0, lguiBitmapPaint);
+                c.restore();
             } else {
                 c.drawRenderNode(renderNodeFill);
                 if (liquidGlassEffect == null && Color.alpha(backgroundColor) != 0) {
@@ -1359,6 +1475,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void draw(Canvas canvas, GlassSource source) {
+            if (lguiRestBitmap != null && !invalidated && lguiRestGeneration != tw.nekomimi.nekogram.glass.LguiBackdrop.generation()) {
+                // the page behind moved: a new picture, but not more often than every RECAPTURE_MS
+                final long wait = tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS - (android.os.SystemClock.uptimeMillis() - lguiRestTakenAt);
+                if (wait <= 0) {
+                    invalidated = true;
+                } else if (!lguiRecapturePosted) {
+                    lguiRecapturePosted = true;
+                    org.telegram.messenger.AndroidUtilities.runOnUIThread(lguiRecapture, wait);
+                }
+            }
             if (!renderNode.hasDisplayList() || invalidated) {
                 record();
             }
@@ -1388,6 +1514,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         void discard() {
             renderNode.discardDisplayList();
             renderNodeFill.discardDisplayList();
+            lguiRestBitmap = null;
+            tw.nekomimi.nekogram.glass.LguiBackdrop.unwatch(lguiBackdropWatcher);
             invalidated = true;
         }
     }
