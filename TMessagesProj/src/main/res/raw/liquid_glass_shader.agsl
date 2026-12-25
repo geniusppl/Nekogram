@@ -40,7 +40,10 @@ half4 main(in float2 fragCoord) {
   half3 edgeHighlight = half3(0.0);
   half highlightAlpha = 0.0;
 
-  if (sd < 0.0) {
+  if (sd < -max(half(thickness), half(1.0))) {
+    // Deep interior: no refraction/dispersion/specular needed, single sample.
+    bgSample = img.eval(float2(clampUv(uv)));
+  } else if (sd < 0.0) {
     half sdX = sdfRect(p + half2(1.0, 0.0), half4(radius));
     half sdY = sdfRect(p + half2(0.0, 1.0), half4(radius));
     half2 grad = half2(sdX - sd, sdY - sd);
@@ -57,7 +60,7 @@ half4 main(in float2 fragCoord) {
     half refract_length = (h + 6.0 * safeThickness) / max(-refract_vec.z, 0.05);
     half2 offset = refract_vec.xy * refract_length * half(refract_intensity);
 
-    if (dispersion > 0.001 && refract_intensity > 0.001) {
+    if (dispersion > 0.001 && refract_intensity > 0.001 && sd > -safeThickness * 0.6) {
       half disp = half(dispersion) * n_cos * (1.0 + half(press_amount) * 0.45);
       half2 uvR = clampUv(uv + offset * (1.0 + disp));
       half2 uvG = clampUv(uv + offset);
