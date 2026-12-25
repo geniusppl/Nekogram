@@ -1228,6 +1228,10 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private final RenderNode renderNodeFill = new RenderNode("BlurredFill");
         private final Paint paintShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LiquidGlassEffect liquidGlassEffect;
+        /** The bar-ness the effect was made for (see lguiBar). */
+        private boolean liquidGlassEffectBar;
+        private boolean invalidated = true;
+
         /*
          * smart-40: the bar's glass is drawn live (see record()): no picture, no second renderer.
          * The retake / soft-invalidate machinery below only re-records (cheap) when asked.
