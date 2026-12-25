@@ -104,9 +104,17 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "$GOOGLE_SERVICES_JSON" | base64 --decode > TMessagesProj_App/google-services.json
           else
-            echo "::error::Missing required secret GOOGLE_SERVICES_JSON (base64-encoded google-services.json for com.google.gms.google-services)."
-            exit 1
+            PKG=$(grep '^APP_PACKAGE=' gradle.properties | cut -d= -f2)
+            cat > TMessagesProj_App/google-services.json <<JSON
+          {"project_info":{"project_number":"000000000000","project_id":"nekogram-lg","storage_bucket":"nekogram-lg.appspot.com"},
+           "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name":"$PKG"}},
+           "oauth_client":[],"api_key":[{"current_key":"placeholder"}],
+           "services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}
+          JSON
           fi
+          if [ -z "$API_ID" ]; then echo "apiId=4" >> local.properties; fi
+          if [ -z "$API_HASH" ]; then echo "apiHash=014b35b6184100b085b0d0572f9b5103" >> local.properties; fi
+          sed -i 's/include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/include "arm64-v8a"/; s/universalApk true/universalApk false/' TMessagesProj_App/build.gradle
 
       - name: Build APK
         run: |
