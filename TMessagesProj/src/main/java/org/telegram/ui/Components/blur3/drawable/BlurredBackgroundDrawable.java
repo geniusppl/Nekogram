@@ -1277,11 +1277,18 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private boolean lguiNeedFull;
         /** An asked picture not back yet (since lguiRestTakenAt). */
         private boolean lguiShotPending;
+        private long lguiShotAskedAt;
+        /** smart-38: the folder tabs' track takes a picture no more often than this, and none while the page moves. */
+        private static final long TAB_TRACK_MIN_GAP_MS = 600;
         private final LguiBackdrop.AsyncShot.Callback lguiShotCallback = (bitmap, token) -> {
             if (token != lguiShotToken || !isLguiBar()) {
                 return;
             }
             lguiShotPending = false;
+            if (lguiShotAskedAt != 0) {
+                tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_SHOT : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_SHOT, System.nanoTime() - lguiShotAskedAt);
+                lguiShotAskedAt = 0;
+            }
             lguiRestBitmap = bitmap;
             lguiRestW = lguiShotW;
             lguiRestH = lguiShotH;
@@ -1637,6 +1644,18 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     lguiWant = false;
                 }
             }
+            // smart-38: the folder tabs' track (the hybrid glass that is not floating) takes no picture
+            // while the page moves under it: each one runs the full material over the whole strip and
+            // stalled every frame (~400 ms) on device. The last picture is kept; one when it rests.
+            if (lguiPictured && !lguiKeep && !lguiFloating && !lguiForceFull && !lguiLive
+                    && lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH
+                    && (LguiBackdrop.isMoving() || lguiSizeMoving || now - lguiRestTakenAt < TAB_TRACK_MIN_GAP_MS)) {
+                lguiKeep = true;
+                lguiWant = false;
+                lguiNeedFull = true;
+                postLguiFull(Math.max(LguiBackdrop.MOTION_MS + 10, TAB_TRACK_MIN_GAP_MS - (now - lguiRestTakenAt)));
+                tw.nekomimi.nekogram.glass.LguiDebug.tabKeep++;
+            }
             lguiLastRecordAt = now;
             lguiLastW = b.width();
             lguiLastH = b.height();
@@ -1710,6 +1729,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     rest = lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH ? lguiRestBitmap : null;
                 } else if (asked) {
                     lguiShotPending = true;
+                    lguiShotAskedAt = System.nanoTime();
                     lguiShotW = b.width();
                     lguiShotH = b.height();
                     lguiShotScale = lguiFillScale;
@@ -1784,6 +1804,19 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void draw(Canvas canvas, GlassSource source) {
+            if (!isLguiBar()) {
+                drawImpl(canvas, source);
+                return;
+            }
+            final long t0 = System.nanoTime();
+            try {
+                drawImpl(canvas, source);
+            } finally {
+                tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_DRAW : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_DRAW, System.nanoTime() - t0);
+            }
+        }
+
+        private void drawImpl(Canvas canvas, GlassSource source) {
             if (debugFlat()) {
                 debugFlatPath.rewind();
                 if (boundProps.hasArrow()) {
@@ -1798,10 +1831,15 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 return;
             }
             if (!renderNode.hasDisplayList() || invalidated) {
-                if (isLguiBar()) {
+                final boolean lguiTimed = isLguiBar();
+                final long tr = lguiTimed ? System.nanoTime() : 0;
+                if (lguiTimed) {
                     tw.nekomimi.nekogram.glass.LguiDebug.barRecord++;
                 }
                 record();
+                if (lguiTimed) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_REC : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_REC, System.nanoTime() - tr);
+                }
             }
 
             final int color = Theme.multAlpha(shadowColor, renderNode.getAlpha() * shadowAlpha);

@@ -213,11 +213,53 @@ public final class LguiDebug {
     public static int trigSoft;    // smart-37: GlassEngine soft LGUI triggers (content / other glass moved)
     public static int barRecord;   // BlurredBackgroundDrawable (LGUI bar) records
 
+    // ---- smart-38: per-component timings (ms avg/max over the last second) ----
+    public static final int T_TAB_REC = 0, T_TAB_SHOT = 1, T_TAB_DRAW = 2, T_LENS = 3,
+        T_BAR_REC = 4, T_BAR_SHOT = 5, T_BAR_DRAW = 6, T_TABS_VIEW = 7, T_COUNT = 8;
+    private static final long[] tSum = new long[T_COUNT], tMax = new long[T_COUNT];
+    private static final int[] tCnt = new int[T_COUNT];
+    /** Frame metrics of the last second (ms): total max, gpu avg/max (API 31+). */
+    private static volatile long fmTotalMax, fmGpuSum, fmGpuMax;
+    private static volatile int fmGpuCnt;
+    public static int tabKeep;     // smart-38: tabs track pictures kept (not retaken) while the page moves
+
+    /** Adds one timing (System.nanoTime() delta) to a slot. */
+    public static void time(int slot, long ns) {
+        if (slot < 0 || slot >= T_COUNT || ns < 0) {
+            return;
+        }
+        tSum[slot] += ns;
+        tCnt[slot]++;
+        if (ns > tMax[slot]) {
+            tMax[slot] = ns;
+        }
+    }
+
+    private static String tm(int slot) {
+        final int c = tCnt[slot];
+        if (c == 0) {
+            return "-";
+        }
+        return Math.round(tSum[slot] / 1e6 / c) + "/" + Math.round(tMax[slot] / 1e6);
+    }
+
+    private static void resetTimes() {
+        for (int i = 0; i < T_COUNT; i++) {
+            tSum[i] = 0;
+            tMax[i] = 0;
+            tCnt[i] = 0;
+        }
+        fmTotalMax = 0;
+        fmGpuSum = 0;
+        fmGpuMax = 0;
+        fmGpuCnt = 0;
+    }
+
     @SuppressLint("ViewConstructor")
     public static final class Hud extends View {
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bg = new Paint();
-        private final String[] lines = new String[5];
+        private final String[] lines = new String[8];
         private volatile int frames, slow;
         private int drawsSinceTick;
         private long lastDrawAt;
@@ -276,8 +318,13 @@ public final class LguiDebug {
             lines[1] = "barCap " + capBar + " barRec " + barRecord + " shader " + shader;
             lines[2] = "rest " + rest + " cardBake " + cardBake + " cardLive " + cardLive;
             lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft;
-            lines[4] = "bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
-            capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = 0;
+            final int gc = fmGpuCnt;
+            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep;
+            lines[5] = "tabRec " + tm(T_TAB_REC) + " tabShot " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
+            lines[6] = "barRec " + tm(T_BAR_REC) + " barShot " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
+            lines[7] = "lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
+            capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = 0;
+            resetTimes();
             invalidate();
         }
 
@@ -285,7 +332,7 @@ public final class LguiDebug {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             final Paint.FontMetrics fm = text.getFontMetrics();
             final float lh = fm.descent - fm.ascent;
-            setMeasuredDimension(AndroidUtilities.dp(190), (int) Math.ceil(lh * lines.length + AndroidUtilities.dp(4)));
+            setMeasuredDimension(AndroidUtilities.dp(270), (int) Math.ceil(lh * lines.length + AndroidUtilities.dp(4)));
         }
 
         @Override
@@ -337,8 +384,22 @@ public final class LguiDebug {
                     metricsListener = (w, frameMetrics, dropCount) -> {
                         try {
                             frames++;
-                            if (frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION) > 32_000_000L) {
+                            final long total = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION);
+                            if (total > 32_000_000L) {
                                 slow++;
+                            }
+                            if (total > fmTotalMax) {
+                                fmTotalMax = total;
+                            }
+                            if (Build.VERSION.SDK_INT >= 31) {
+                                final long gpu = frameMetrics.getMetric(FrameMetrics.GPU_DURATION);
+                                if (gpu >= 0) {
+                                    fmGpuSum += gpu;
+                                    fmGpuCnt++;
+                                    if (gpu > fmGpuMax) {
+                                        fmGpuMax = gpu;
+                                    }
+                                }
                             }
                         } catch (Throwable ignore) {
                         }

@@ -1707,6 +1707,14 @@ public class FilterTabsView extends FrameLayout {
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        final long lguiT0 = jelly != null ? System.nanoTime() : 0;
+        dispatchDrawImpl(canvas);
+        if (jelly != null) {
+            tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_TABS_VIEW, System.nanoTime() - lguiT0);
+        }
+    }
+
+    private void dispatchDrawImpl(@NonNull Canvas canvas) {
         canvas.save();
         canvas.clipPath(clipPath);
         super.dispatchDraw(canvas);
@@ -1851,7 +1859,9 @@ public class FilterTabsView extends FrameLayout {
         if (jelly.isLgui()) {
             final float up = jelly.getClear();
             if (jellyHasTarget && up >= 0.002f && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
+                final long lensT0 = System.nanoTime();
                 drawLguiLens(canvas, up);
+                tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_LENS, System.nanoTime() - lensT0);
             }
             lguiLastUp = up;
             return;
