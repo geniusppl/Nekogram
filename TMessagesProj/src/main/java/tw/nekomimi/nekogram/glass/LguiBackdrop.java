@@ -50,8 +50,24 @@ public final class LguiBackdrop {
     }
 
     public interface Watcher {
-        void onBackdropChanged();
+        /**
+         * @param motion true for a real trigger (a scroll, a tab switch, theme/settings): the
+         *               picture is taken again at once (1 px per dp while it moves, full at rest);
+         *               false for a bare content change (list item animations, a redraw of the
+         *               page): one picture once the page has been quiet {@link #CONTENT_QUIET_MS},
+         *               at most once per {@link #CONTENT_MIN_GAP_MS} (smart-33).
+         */
+        void onBackdropChanged(boolean motion);
     }
+
+    /** smart-33: a content change (no motion) is pictured once it has been quiet this long... */
+    public static final long CONTENT_QUIET_MS = 300;
+    /** ...and no more often than this. */
+    public static final long CONTENT_MIN_GAP_MS = 1000;
+    /** ...or, while it never gets quiet (an endless animation), this long after the first change. */
+    public static final long CONTENT_MAX_WAIT_MS = 2000;
+
+    private static boolean pendingMotion;
 
     private static final Set<Watcher> watchers = Collections.newSetFromMap(new WeakHashMap<>());
     private static int generation = 1;
@@ -59,6 +75,8 @@ public final class LguiBackdrop {
 
     private static final Runnable notifyWatchers = () -> {
         posted = false;
+        final boolean motion = pendingMotion;
+        pendingMotion = false;
         if (watchers.isEmpty()) {
             return;
         }
@@ -66,7 +84,7 @@ public final class LguiBackdrop {
         for (int i = 0; i < list.size(); i++) {
             final Watcher w = list.get(i);
             if (w != null) {
-                w.onBackdropChanged();
+                w.onBackdropChanged(motion);
             }
         }
     };
@@ -88,10 +106,67 @@ public final class LguiBackdrop {
     public static void backdropChanged() {
         generation++;
         lastChangeAt = android.os.SystemClock.uptimeMillis();
+        pendingMotion = true;
+        resume();
         if (!posted && !watchers.isEmpty()) {
             posted = true;
             AndroidUtilities.runOnUIThread(notifyWatchers);
         }
+    }
+
+    /**
+     * smart-33: the page's content changed without moving (an item animation, a redraw). Not a
+     * reason to picture the glass at once: the watchers take one picture once it is quiet.
+     */
+    public static void contentChanged() {
+        generation++;
+        if (!posted && !watchers.isEmpty()) {
+            posted = true;
+            AndroidUtilities.runOnUIThread(notifyWatchers);
+        }
+    }
+
+    /*
+     * smart-33 failsafe: more than 3 heavy pictures of the glass within a second while the page
+     * is not moving means something keeps asking for them at rest (the idle lag of smart-30..32).
+     * Logged once, and no more pictures are taken (the last one is drawn) until a real trigger
+     * (a scroll, a tab switch, theme/settings, a size change) calls resume().
+     */
+    private static final long[] heavyAt = new long[4];
+    private static int heavyN;
+    private static boolean suspended;
+    private static boolean suspendLogged;
+
+    /** A heavy picture is about to be taken of a glass that already has one: may it? */
+    public static boolean admitCapture() {
+        if (suspended) {
+            return false;
+        }
+        if (isMoving()) {
+            return true;
+        }
+        final long now = android.os.SystemClock.uptimeMillis();
+        heavyAt[heavyN & 3] = now;
+        heavyN++;
+        if (heavyN >= 4 && now - heavyAt[heavyN & 3] < 1000) {
+            suspended = true;
+            if (!suspendLogged) {
+                suspendLogged = true;
+                FileLog.d("LguiBackdrop: >3 glass recaptures/s at rest, refresh suspended until the next real trigger");
+            }
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean isSuspended() {
+        return suspended;
+    }
+
+    /** A real trigger: pictures may be taken again. */
+    public static void resume() {
+        suspended = false;
+        heavyN = 0;
     }
 
     /** Draws a node with its transform taken off: its own px, (0, 0) at its top left. */

@@ -292,7 +292,49 @@ public class BaseFragmentSimpleGlass {
         this.capture = capture;
     }
 
+    /*
+     * smart-33, Liquid Glass UI: screens raise FLAG_INVALIDATED_OTHER on every frame they draw
+     * (SettingsActivity's invalidateOnDraw()), which re-captured the page and, through onCaptured
+     * (MainTabsActivity.blur3_onFragmentGlassCaptured), had the tab bar's heavy glass pictured
+     * again and again at rest. In that style a bare OTHER is captured once the page has been quiet
+     * LguiBackdrop.CONTENT_QUIET_MS, at most once per LguiBackdrop.CONTENT_MIN_GAP_MS.
+     */
+    private long lguiOtherAt, lguiOtherFirstAt, lguiOtherDoneAt;
+    private boolean lguiOtherPosted;
+    private final Runnable lguiOtherRun = new Runnable() {
+        @Override
+        public void run() {
+            lguiOtherPosted = false;
+            final long now = android.os.SystemClock.uptimeMillis();
+            // quiet for CONTENT_QUIET_MS (or changing for CONTENT_MAX_WAIT_MS on end), and not again within the gap
+            final long wait = Math.max(
+                Math.min(lguiOtherAt + tw.nekomimi.nekogram.glass.LguiBackdrop.CONTENT_QUIET_MS, lguiOtherFirstAt + tw.nekomimi.nekogram.glass.LguiBackdrop.CONTENT_MAX_WAIT_MS) - now,
+                lguiOtherDoneAt + tw.nekomimi.nekogram.glass.LguiBackdrop.CONTENT_MIN_GAP_MS - now);
+            if (wait > 0) {
+                lguiOtherPosted = true;
+                org.telegram.messenger.AndroidUtilities.runOnUIThread(this, wait);
+                return;
+            }
+            lguiOtherDoneAt = now;
+            invalidateNow(GlassEngine.FLAG_INVALIDATED_OTHER);
+        }
+    };
+
     private void invalidate(int flags) {
+        if (flags == GlassEngine.FLAG_INVALIDATED_OTHER && Build.VERSION.SDK_INT >= 33
+                && tw.nekomimi.nekogram.glass.NekoGlass.isActive() && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+            lguiOtherAt = android.os.SystemClock.uptimeMillis();
+            if (!lguiOtherPosted) {
+                lguiOtherPosted = true;
+                lguiOtherFirstAt = lguiOtherAt;
+                org.telegram.messenger.AndroidUtilities.runOnUIThread(lguiOtherRun, tw.nekomimi.nekogram.glass.LguiBackdrop.CONTENT_QUIET_MS);
+            }
+            return;
+        }
+        invalidateNow(flags);
+    }
+
+    private void invalidateNow(int flags) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || glassCaptureSourceCanvas == null || !captureIgnoresBlurSetting && !GlassEngine.getCurrentGlassSettings().isBlurEnabled) {
             return;
         }

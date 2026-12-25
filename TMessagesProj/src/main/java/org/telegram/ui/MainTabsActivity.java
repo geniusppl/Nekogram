@@ -1399,6 +1399,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             iBlur3SourceTabGlass.invalidateRenderer();
             iBlur3SourceTabFrosted.invalidateRenderer();
             blur3_invalidateBlur();
+            if (tw.nekomimi.nekogram.glass.NekoGlass.isActive() && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                // smart-33: the page's capture changed, not a motion: the bar's glass is pictured once it is quiet
+                tw.nekomimi.nekogram.glass.LguiBackdrop.contentChanged();
+            }
         }
     }
 

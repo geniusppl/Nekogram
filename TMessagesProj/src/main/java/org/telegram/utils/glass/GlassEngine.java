@@ -441,8 +441,12 @@ public class GlassEngine {
                 // being taken again while idle, smart-30.)
                 final boolean lguiOther = lastLguiGenerationId != lguiGenerationId;
                 lastLguiGenerationId = lguiGenerationId;
-                if ((flags & ~FLAG_INVALIDATED_OTHER) != 0 || lguiOther) {
+                // smart-33: a scroll / positions / theme / settings change is a real trigger; a bare content
+                // change (item animations, invalidate()) only asks for one picture once it is quiet.
+                if ((flags & ~FLAG_INVALIDATED_OTHER) != 0) {
                     tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
+                } else if (lguiOther) {
+                    tw.nekomimi.nekogram.glass.LguiBackdrop.contentChanged();
                 }
                 Trace.beginSection("G.Listeners");
                 if (glassInvalidationListener != null) {

@@ -61,6 +61,38 @@ public class JellyGlassIndicator {
     private long lastFrameTime;
     private float lastAx;
 
+    /*
+     * smart-33: a time cap on the springs. Not held by a finger, nothing moves longer than
+     * MAX_SETTLE_MS after the last input (target, press, pull): past it everything snaps to rest,
+     * so no tail of tiny motion keeps the host (and the glass behind it) redrawing at rest.
+     */
+    private static final long MAX_SETTLE_MS = 1500;
+    private long lastKickAt;
+    private boolean held;
+
+    private void kick() {
+        lastKickAt = SystemClock.uptimeMillis();
+    }
+
+    private void snapToRest() {
+        dropping = false;
+        if (!held) {
+            liftTarget = 0f;
+            swellTarget = 0f;
+        }
+        x = targetX; vx = 0;
+        w = targetW; vw = 0;
+        jelly = vJelly = 0;
+        lift = liftTarget; vLift = 0;
+        pull = pullTarget; vPull = 0;
+        swell = swellTarget; vSwell = 0;
+        clear = liftTarget > 0f ? 1f : 0f; vClear = 0;
+        press = liftTarget > 0f ? 1f : 0f; vPress = 0;
+        flexReset();
+        flexBending = false;
+        lastFrameTime = 0;
+    }
+
     public JellyGlassIndicator(View host) {
         this(host, false);
     }
@@ -104,6 +136,7 @@ public class JellyGlassIndicator {
             return;
         }
         if (this.mode != mode || Math.abs(targetX - centerX) > 0.01f || Math.abs(targetW - width) > 0.01f) {
+            kick();
             this.mode = mode;
             targetX = centerX;
             targetW = width;
@@ -126,6 +159,7 @@ public class JellyGlassIndicator {
     /** Overshoot (px) of the finger beyond the first/last destination, already rubber-banded. */
     public void setPull(float pullPx) {
         if (pullTarget != pullPx) {
+            kick();
             pullTarget = pullPx;
             host.invalidate();
         }
@@ -137,6 +171,8 @@ public class JellyGlassIndicator {
      * has risen all the way and arrived (_dropLift).
      */
     public void setPressed(boolean pressed) {
+        kick();
+        held = pressed;
         if (pressed) {
             dropping = false;
             liftTarget = 1f;
@@ -213,6 +249,11 @@ public class JellyGlassIndicator {
             dt = 1f / 120f;
         }
         dt = Math.min(dt, 0.05f);
+        if (!held && lastKickAt != 0 && now - lastKickAt > MAX_SETTLE_MS) {
+            lastKickAt = 0;
+            snapToRest();
+            return false;
+        }
         if (segmented) {
             return stepLens(dt);
         }
