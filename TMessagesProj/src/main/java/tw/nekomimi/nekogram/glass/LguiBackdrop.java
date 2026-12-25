@@ -61,11 +61,11 @@ public final class LguiBackdrop {
     }
 
     /** smart-33: a content change (no motion) is pictured once it has been quiet this long... */
-    public static final long CONTENT_QUIET_MS = 300;
+    public static final long CONTENT_QUIET_MS = 400;
     /** ...and no more often than this. */
-    public static final long CONTENT_MIN_GAP_MS = 1000;
+    public static final long CONTENT_MIN_GAP_MS = 2500;
     /** ...or, while it never gets quiet (an endless animation), this long after the first change. */
-    public static final long CONTENT_MAX_WAIT_MS = 2000;
+    public static final long CONTENT_MAX_WAIT_MS = 5000;
 
     private static boolean pendingMotion;
 

@@ -25,6 +25,15 @@ public abstract class GlassDrawable extends Drawable {
         return false;
     }
 
+    /**
+     * Nekogram smart-37: this glass is a Liquid Glass UI bar (bottom tab bar / folder tabs) whose
+     * glass is a picture of the page: only its own move or size change is a real trigger for
+     * taking that picture again (another glass moving is not).
+     */
+    public boolean isLguiBarGlass() {
+        return false;
+    }
+
 
 
     /* Reserved bounds */

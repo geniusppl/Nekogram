@@ -445,9 +445,17 @@ public class GlassEngine {
                 lastLguiGenerationId = lguiGenerationId;
                 // smart-33: a scroll / positions / theme / settings change is a real trigger; a bare content
                 // change (item animations, invalidate()) only asks for one picture once it is quiet.
-                if ((flags & ~FLAG_INVALIDATED_OTHER) != 0) {
+                // smart-37: FLAG_INVALIDATED_POSITIONS is raised by ANY glass of the screen moving or
+                // changing (a FAB, a search field, a header easing by a fraction of a px...): on its own it
+                // is only a real trigger when a Liquid Glass UI bar itself moved / resized by >= 0.5 px or
+                // the root changed size; otherwise it is a soft content change (one quiet picture).
+                final boolean lguiReal = (flags & ~(FLAG_INVALIDATED_OTHER | FLAG_INVALIDATED_POSITIONS)) != 0
+                    || (BitwiseUtils.hasFlag(flags, FLAG_INVALIDATED_POSITIONS) && lguiRealPositions);
+                if (lguiReal) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.trigReal++;
                     tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
-                } else if (lguiOther) {
+                } else if (lguiOther || BitwiseUtils.hasFlag(flags, FLAG_INVALIDATED_POSITIONS)) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.trigSoft++;
                     tw.nekomimi.nekogram.glass.LguiBackdrop.contentChanged();
                 }
                 Trace.beginSection("G.Listeners");
@@ -497,8 +505,17 @@ public class GlassEngine {
 
     private final GlassPositionsArray output = new GlassPositionsArray();
 
+    /** smart-37: in the last position check a Liquid Glass UI bar itself moved/resized (>= 0.5 px), or the root did. */
+    private boolean lguiRealPositions;
+
+    private static boolean lguiMoved(RectF was, RectF now) {
+        return Math.abs(was.left - now.left) >= 0.5f || Math.abs(was.top - now.top) >= 0.5f
+            || Math.abs(was.width() - now.width()) >= 0.5f || Math.abs(was.height() - now.height()) >= 0.5f;
+    }
+
     private boolean checkDrawablePositionsIfNeeded() {
         boolean hasInvalidatedPositionsOrVisibility = false;
+        lguiRealPositions = false;
 
         final int W = rootView.getWidth();
         final int H = rootView.getHeight();
@@ -506,6 +523,7 @@ public class GlassEngine {
             lastRootWidth = W;
             lastRootHeight = H;
             hasInvalidatedPositionsOrVisibility = true;
+            lguiRealPositions = true;
         }
         if (externalCapturePositionInvalidated) {
             externalCapturePositionInvalidated = false;
@@ -520,6 +538,10 @@ public class GlassEngine {
 
             boolean invalidated = false;
             boolean captureInvalidated = false;
+            final boolean lguiBarState = state.drawable.isLguiBarGlass();
+            if (lguiBarState && state.visible && lguiMoved(state.viewPositionRelativeRoot, tmpPositionRect)) {
+                lguiRealPositions = true;
+            }
 
             if (!state.viewPositionRelativeRoot.equals(tmpPositionRect)) {
                 state.viewPositionRelativeRoot.set(tmpPositionRect);
@@ -531,6 +553,9 @@ public class GlassEngine {
             state.drawable.getBoundsWithPaddingInset(tmpPositionRect2);
             tmpPositionRect.set(tmpPositionRect2);
             if (!state.drawableBoundsRelativeView.equals(tmpPositionRect)) {
+                if (lguiBarState && state.visible && lguiMoved(state.drawableBoundsRelativeView, tmpPositionRect)) {
+                    lguiRealPositions = true;
+                }
                 state.drawableBoundsRelativeView.set(tmpPositionRect);
                 state.invalidated = true;
                 invalidated = true;
@@ -578,6 +603,9 @@ public class GlassEngine {
             final boolean hasDisplayList = isViewVisible && state.drawable.hasDisplayList();
             final boolean visibilityInvalidated = state.visible != isViewVisible || isViewVisible && !hasDisplayList;
             if (visibilityInvalidated) {
+                if (lguiBarState && state.visible != isViewVisible) {
+                    lguiRealPositions = true;
+                }
                 state.visible = isViewVisible;
                 state.invalidated = true;
                 invalidated = true;

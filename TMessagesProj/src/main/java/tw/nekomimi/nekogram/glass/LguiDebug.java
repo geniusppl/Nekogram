@@ -209,6 +209,8 @@ public final class LguiDebug {
     public static int fragCap;     // BaseFragmentSimpleGlass captures
     public static int engInv;      // GlassEngine.invalidate()
     public static int engInvDraw;  // GlassEngine.invalidateOnDraw()
+    public static int trigReal;    // smart-37: GlassEngine real LGUI triggers (scroll/theme/bar moved)
+    public static int trigSoft;    // smart-37: GlassEngine soft LGUI triggers (content / other glass moved)
     public static int barRecord;   // BlurredBackgroundDrawable (LGUI bar) records
 
     @SuppressLint("ViewConstructor")
@@ -273,9 +275,9 @@ public final class LguiDebug {
             lines[0] = "fps " + f + " slow>32 " + s + (metrics ? "" : " (draw)");
             lines[1] = "barCap " + capBar + " barRec " + barRecord + " shader " + shader;
             lines[2] = "rest " + rest + " cardBake " + cardBake + " cardLive " + cardLive;
-            lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw;
+            lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft;
             lines[4] = "bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
-            capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = 0;
+            capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = 0;
             invalidate();
         }
 

@@ -135,7 +135,8 @@ public class JellyGlassIndicator {
             lastFrameTime = 0;
             return;
         }
-        if (this.mode != mode || Math.abs(targetX - centerX) > 0.01f || Math.abs(targetW - width) > 0.01f) {
+        // smart-37: sub-pixel target changes (float jitter of the host's layout) are ignored
+        if (this.mode != mode || Math.abs(targetX - centerX) >= 0.5f || Math.abs(targetW - width) >= 0.5f) {
             kick();
             this.mode = mode;
             targetX = centerX;

@@ -847,6 +847,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     }
 
     @Override
+    public boolean isLguiBarGlass() {
+        return lguiBar && renderNodeImpl instanceof ImplRenderNode && ((ImplRenderNode) renderNodeImpl).isLguiBar();
+    }
+
+    @Override
     public boolean hasDisplayList() {
         return resolveImpl() != renderNodeImpl || renderNodeImpl == null || renderNodeImpl.hasDisplayList();
     }
@@ -1458,7 +1463,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         boolean hasDisplayList() {
-            return renderNode.hasDisplayList();
+            // smart-37: a debug-flat glass never records its node; without this the engine saw
+            // "visible without a display list" on every frame (FLAG_INVALIDATED_POSITIONS each frame)
+            return renderNode.hasDisplayList() || debugFlat();
         }
 
         @Override
