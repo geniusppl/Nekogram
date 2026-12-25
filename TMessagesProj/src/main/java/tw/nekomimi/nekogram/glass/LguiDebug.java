@@ -96,10 +96,6 @@ public final class LguiDebug {
                 e.commit();
                 hud = false;
                 menuFlow = false;
-                try {
-                    org.telegram.messenger.FileLog.e("neko glass: previous launch crashed at startup (" + crashes + "), HUD/gooey menus off" + (crashes >= 2 ? ", liquid glass off" : ""));
-                } catch (Throwable ignore) {
-                }
             }
             if (!f.exists()) {
                 f.createNewFile();
