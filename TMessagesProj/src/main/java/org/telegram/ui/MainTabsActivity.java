@@ -479,11 +479,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         updateLayout();
         checkUnreadCount(false);
         // smart-34 diagnostic HUD (Liquid Glass UI only)
-        if (tw.nekomimi.nekogram.glass.LguiDebug.hudOn()) {
-            final FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
-            hudLp.topMargin = AndroidUtilities.statusBarHeight + dp(2);
-            hudLp.leftMargin = dp(2);
-            contentView.addView(new tw.nekomimi.nekogram.glass.LguiDebug.Hud(context), hudLp);
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && tw.nekomimi.nekogram.glass.LguiDebug.hudOn()) {
+                final FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
+                hudLp.topMargin = AndroidUtilities.statusBarHeight + dp(2);
+                hudLp.leftMargin = dp(2);
+                contentView.addView(new tw.nekomimi.nekogram.glass.LguiDebug.Hud(context), hudLp);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
         return contentView;
     }

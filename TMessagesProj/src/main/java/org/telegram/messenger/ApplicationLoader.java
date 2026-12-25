@@ -313,6 +313,9 @@ public class ApplicationLoader extends Application {
             return;
         }
 
+        // Nekogram: startup crash guard for the glass debug features (smart-36)
+        tw.nekomimi.nekogram.glass.LguiDebug.bootStart(this);
+
         // AndroidUtilities must be initialized before FileLog
         final String helloWorld = AndroidUtilities.getHelloWorld();
         AnalyticsHelper.start(this);

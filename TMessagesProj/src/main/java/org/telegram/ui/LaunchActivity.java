@@ -7227,6 +7227,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        try {
+            // Nekogram: this launch got its first frame up; clears the startup crash flag 5 s later
+            tw.nekomimi.nekogram.glass.LguiDebug.bootFirstFrame(getWindow().getDecorView());
+        } catch (Throwable ignore) {
+        }
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);

@@ -227,7 +227,11 @@ public final class GlassPopupGooey {
 
     /** True while this window's opening or closing is played by the gooey motion. */
     public static boolean isRunning(@Nullable PopupWindow window) {
-        return window != null && running.containsKey(window);
+        try {
+            return window != null && running.containsKey(window);
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     /**
@@ -235,18 +239,32 @@ public final class GlassPopupGooey {
      * {@code dismissNow}. False when there is nothing to play (the caller dismisses as before).
      */
     public static boolean close(@Nullable PopupWindow window, @NonNull Runnable dismissNow) {
-        final GlassPopupGooey g = window == null ? null : running.get(window);
-        if (g == null) {
+        try {
+            final GlassPopupGooey g = window == null ? null : running.get(window);
+            if (g == null) {
+                return false;
+            }
+            return g.beginClose(dismissNow);
+        } catch (Throwable e) {
+            broken = true;
+            FileLog.e(e);
+            try {
+                running.remove(window);
+            } catch (Throwable ignore) {
+            }
             return false;
         }
-        return g.beginClose(dismissNow);
     }
 
     /** The window goes without a motion: drop everything. */
     public static void cancel(@Nullable PopupWindow window) {
-        final GlassPopupGooey g = window == null ? null : running.remove(window);
-        if (g != null) {
-            g.finish(false);
+        try {
+            final GlassPopupGooey g = window == null ? null : running.remove(window);
+            if (g != null) {
+                g.finish(false);
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
     }
 
@@ -294,10 +312,26 @@ public final class GlassPopupGooey {
         if (old != null) {
             old.finish(false);
         }
-        final GlassPopupGooey g = new GlassPopupGooey(window, anchor, root, panel, layout, blur, blurScale);
-        running.put(window, g);
-        g.begin();
-        return true;
+        GlassPopupGooey g = null;
+        try {
+            g = new GlassPopupGooey(window, anchor, root, panel, layout, blur, blurScale);
+            running.put(window, g);
+            g.begin();
+            return true;
+        } catch (Throwable e) {
+            // anything wrong: the old pop-in, and no gooey motion for the rest of this run
+            broken = true;
+            FileLog.e(e);
+            running.remove(window);
+            if (g != null) {
+                try {
+                    g.finish(true);
+                } catch (Throwable ignore) {
+                }
+            }
+            panel.gooeyHidden = false;
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------ one popup
@@ -353,7 +387,38 @@ public final class GlassPopupGooey {
         this.blurScale = blurScale;
     }
 
-    private final Choreographer.FrameCallback frame = this::doFrame;
+    private final Choreographer.FrameCallback frame = nanos -> {
+        try {
+            doFrame(nanos);
+        } catch (Throwable e) {
+            fail(e);
+        }
+    };
+
+    /** Something broke mid-motion: the plain popup (and its pending dismiss), no gooey for the rest of this run. */
+    private void fail(Throwable e) {
+        broken = true;
+        try {
+            FileLog.e(e);
+        } catch (Throwable ignore) {
+        }
+        try {
+            running.remove(window);
+        } catch (Throwable ignore) {
+        }
+        try {
+            finish(true);
+        } catch (Throwable ignore) {
+        }
+        final Runnable r = dismissNow;
+        dismissNow = null;
+        if (closing && r != null) {
+            try {
+                r.run();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
 
     private void begin() {
         panel.gooeyHidden = true;
@@ -806,7 +871,11 @@ public final class GlassPopupGooey {
     private final class Overlay extends Drawable {
         @Override
         public void draw(@NonNull Canvas canvas) {
-            drawGlass(canvas);
+            try {
+                drawGlass(canvas);
+            } catch (Throwable e) {
+                AndroidUtilities.runOnUIThread(() -> fail(e));
+            }
         }
 
         @Override

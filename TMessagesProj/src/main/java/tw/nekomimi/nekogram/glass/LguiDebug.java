@@ -63,6 +63,73 @@ public final class LguiDebug {
         }
     }
 
+    // ---- startup crash guard (smart-36) ----
+    private static final String BOOT_FLAG = "neko_glass_boot.flag";
+    private static final String KEY_BOOT_CRASHES = "nekoDbgBootCrashes";
+    private static boolean bootCleared;
+
+    private static java.io.File bootFile(Context c) {
+        return new java.io.File(c.getFilesDir(), BOOT_FLAG);
+    }
+
+    /**
+     * Application start: if the previous launch never reached 5 s after its first frame with the
+     * glass on, the debug HUD and the gooey menus are switched off; after a second such launch in a
+     * row the glass master switch is turned off too. Then the flag for this launch is written.
+     */
+    public static void bootStart(Context c) {
+        try {
+            if (c == null) {
+                return;
+            }
+            final SharedPreferences p = c.getSharedPreferences("nekoconfig", Activity.MODE_PRIVATE);
+            final java.io.File f = bootFile(c);
+            if (f.exists() && p.getBoolean("nekoLiquidGlass", false)) {
+                final int crashes = p.getInt(KEY_BOOT_CRASHES, 0) + 1;
+                final SharedPreferences.Editor e = p.edit()
+                        .putInt(KEY_BOOT_CRASHES, crashes)
+                        .putBoolean(KEY_HUD, false)
+                        .putBoolean(KEY_MENU_FLOW, false);
+                if (crashes >= 2) {
+                    e.putBoolean("nekoLiquidGlass", false);
+                }
+                e.commit();
+                hud = false;
+                menuFlow = false;
+                try {
+                    org.telegram.messenger.FileLog.e("neko glass: previous launch crashed at startup (" + crashes + "), HUD/gooey menus off" + (crashes >= 2 ? ", liquid glass off" : ""));
+                } catch (Throwable ignore) {
+                }
+            }
+            if (!f.exists()) {
+                f.createNewFile();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /** First frame of the launch activity drawn: clear the launch flag 5 s later. */
+    public static void bootFirstFrame(View decor) {
+        if (bootCleared || decor == null) {
+            return;
+        }
+        bootCleared = true;
+        try {
+            decor.post(() -> AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    final Context c = ApplicationLoader.applicationContext;
+                    bootFile(c).delete();
+                    final SharedPreferences p = c.getSharedPreferences("nekoconfig", Activity.MODE_PRIVATE);
+                    if (p.getInt(KEY_BOOT_CRASHES, 0) != 0) {
+                        p.edit().putInt(KEY_BOOT_CRASHES, 0).apply();
+                    }
+                } catch (Throwable ignore) {
+                }
+            }, 5000));
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static boolean menuFlowOn() {
         load();
         return menuFlow;
@@ -172,7 +239,10 @@ public final class LguiDebug {
         private final Runnable tick = new Runnable() {
             @Override
             public void run() {
-                update();
+                try {
+                    update();
+                } catch (Throwable ignore) {
+                }
                 postDelayed(this, 1000);
             }
         };
@@ -222,6 +292,13 @@ public final class LguiDebug {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            try {
+                drawHud(canvas);
+            } catch (Throwable ignore) {
+            }
+        }
+
+        private void drawHud(Canvas canvas) {
             canvas.drawRect(0, 0, getWidth(), getHeight(), bg);
             final Paint.FontMetrics fm = text.getFontMetrics();
             final float lh = fm.descent - fm.ascent;
@@ -232,30 +309,57 @@ public final class LguiDebug {
             }
         }
 
+        private boolean attached, hooked;
+        private final Runnable hook = this::hookMetrics;
+
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            attached = true;
             metrics = false;
+            // registered after the window is attached and drawn once, never from inside a traversal/draw
+            removeCallbacks(hook);
+            postDelayed(hook, 500);
+        }
+
+        private void hookMetrics() {
+            if (!attached || hooked) {
+                return;
+            }
+            hooked = true;
             try {
                 final Context ctx = getContext();
                 final Activity activity = ctx instanceof Activity ? (Activity) ctx : AndroidUtilities.findActivity(ctx);
-                if (activity != null && Build.VERSION.SDK_INT >= 24) {
+                if (activity != null && Build.VERSION.SDK_INT >= 26 && isHardwareAccelerated()
+                        && activity.getWindow() != null && activity.getWindow().peekDecorView() != null
+                        && activity.getWindow().peekDecorView().isAttachedToWindow()) {
                     window = activity.getWindow();
                     metricsThread = new HandlerThread("LguiHud");
                     metricsThread.start();
                     metricsListener = (w, frameMetrics, dropCount) -> {
-                        frames++;
-                        if (frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION) > 32_000_000L) {
-                            slow++;
+                        try {
+                            frames++;
+                            if (frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION) > 32_000_000L) {
+                                slow++;
+                            }
+                        } catch (Throwable ignore) {
                         }
                     };
                     window.addOnFrameMetricsAvailableListener(metricsListener, new Handler(metricsThread.getLooper()));
                     metrics = true;
                 }
-            } catch (Throwable ignore) {
+            } catch (Throwable e) {
                 metrics = false;
+                metricsListener = null;
+                if (metricsThread != null) {
+                    metricsThread.quitSafely();
+                    metricsThread = null;
+                }
             }
-            getViewTreeObserver().addOnDrawListener(drawListener);
+            try {
+                getViewTreeObserver().addOnDrawListener(drawListener);
+            } catch (Throwable ignore) {
+            }
             removeCallbacks(tick);
             postDelayed(tick, 1000);
         }
@@ -263,6 +367,9 @@ public final class LguiDebug {
         @Override
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
+            attached = false;
+            hooked = false;
+            removeCallbacks(hook);
             removeCallbacks(tick);
             try {
                 getViewTreeObserver().removeOnDrawListener(drawListener);
