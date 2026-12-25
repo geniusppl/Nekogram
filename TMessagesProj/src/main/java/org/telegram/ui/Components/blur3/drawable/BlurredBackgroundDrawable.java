@@ -39,6 +39,8 @@ import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
 import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
 import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceWrapped;
 import org.telegram.ui.Components.blur3.utils.NinePatchBuilder;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
+import org.telegram.ui.Components.glass.design.GlassSurfaceDrawable;
 
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
@@ -723,10 +725,18 @@ public abstract class BlurredBackgroundDrawable extends Drawable {
         drawStrokeInternalIfNeeded(canvas);
     }
 
+    private final RectF sheenFallbackRect = new RectF();
+
     private void drawStrokeInternalIfNeeded(Canvas canvas) {
         if (!NekoConfig.strokeOnViews) return;
-        final int strokeColorTop = Theme.multAlpha(this.strokeColorTop, alpha / 255f);
-        final int strokeColorBottom = Theme.multAlpha(this.strokeColorBottom, alpha / 255f);
+        final float alphaFactor = alpha / 255f;
+        if (GlassMaterial.isLiquidGlassActive() && !boundProps.boundsWithPadding.isEmpty()) {
+            sheenFallbackRect.set(boundProps.boundsWithPadding);
+            boolean isDark = GlassMaterial.isDarkTheme();
+            GlassSurfaceDrawable.drawTopSheen(canvas, sheenFallbackRect, boundProps.radii[0], isDark, (isDark ? 0.24f : 0.48f) * alphaFactor);
+        }
+        final int strokeColorTop = Theme.multAlpha(this.strokeColorTop, alphaFactor);
+        final int strokeColorBottom = Theme.multAlpha(this.strokeColorBottom, alphaFactor);
 
         if (Color.alpha(strokeColorTop) > 0) {
             paintStrokeFill.setColor(strokeColorTop);

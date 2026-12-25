@@ -135,6 +135,10 @@ public class NekoConfig {
     public static boolean showTimeHint = false;
     public static boolean showTranslate = true;
     public static boolean silenceNonContacts = false;
+    public static boolean liquidGlassDynamicBlur = true;
+    public static boolean liquidGlassEnabled = true;
+    public static boolean liquidGlassReducedEffects = false;
+    public static float liquidGlassIntensity = 0.7f;
     public static boolean strokeOnViews = true;
     public static boolean tryToOpenAllLinksInIV = false;
     public static boolean unmuteVideosWithVolumeButtons = true;
@@ -242,6 +246,10 @@ public class NekoConfig {
             showTimeHint = preferences.getBoolean("showTimeHint", false);
             showTranslate = preferences.getBoolean("showTranslate", true);
             silenceNonContacts = preferences.getBoolean("silenceNonContacts", false);
+            liquidGlassDynamicBlur = preferences.getBoolean("liquidGlassDynamicBlur", true);
+            liquidGlassEnabled = preferences.getBoolean("liquidGlassEnabled", true);
+            liquidGlassReducedEffects = preferences.getBoolean("liquidGlassReducedEffects", false);
+            liquidGlassIntensity = preferences.getFloat("liquidGlassIntensity", 0.7f);
             strokeOnViews = preferences.getBoolean("strokeOnViews", true);
             tryToOpenAllLinksInIV = preferences.getBoolean("tryToOpenAllLinksInIV", false);
             unmuteVideosWithVolumeButtons = preferences.getBoolean("unmuteVideosWithVolumeButtons", true);
@@ -473,6 +481,18 @@ public class NekoConfig {
         }
         if (preferences.contains("silenceNonContacts")) {
             object.addProperty("silenceNonContacts", preferences.getBoolean("silenceNonContacts", false));
+        }
+        if (preferences.contains("liquidGlassDynamicBlur")) {
+            object.addProperty("liquidGlassDynamicBlur", preferences.getBoolean("liquidGlassDynamicBlur", true));
+        }
+        if (preferences.contains("liquidGlassEnabled")) {
+            object.addProperty("liquidGlassEnabled", preferences.getBoolean("liquidGlassEnabled", true));
+        }
+        if (preferences.contains("liquidGlassReducedEffects")) {
+            object.addProperty("liquidGlassReducedEffects", preferences.getBoolean("liquidGlassReducedEffects", false));
+        }
+        if (preferences.contains("liquidGlassIntensity")) {
+            object.addProperty("liquidGlassIntensity", preferences.getFloat("liquidGlassIntensity", 0.7f));
         }
         if (preferences.contains("strokeOnViews")) {
             object.addProperty("strokeOnViews", preferences.getBoolean("strokeOnViews", true));
@@ -733,6 +753,18 @@ public class NekoConfig {
         }
         if (object.has("silenceNonContacts")) {
             editor.putBoolean("silenceNonContacts", object.get("silenceNonContacts").getAsBoolean());
+        }
+        if (object.has("liquidGlassDynamicBlur")) {
+            editor.putBoolean("liquidGlassDynamicBlur", object.get("liquidGlassDynamicBlur").getAsBoolean());
+        }
+        if (object.has("liquidGlassEnabled")) {
+            editor.putBoolean("liquidGlassEnabled", object.get("liquidGlassEnabled").getAsBoolean());
+        }
+        if (object.has("liquidGlassReducedEffects")) {
+            editor.putBoolean("liquidGlassReducedEffects", object.get("liquidGlassReducedEffects").getAsBoolean());
+        }
+        if (object.has("liquidGlassIntensity")) {
+            editor.putFloat("liquidGlassIntensity", Math.max(0f, Math.min(1f, object.get("liquidGlassIntensity").getAsFloat())));
         }
         if (object.has("strokeOnViews")) {
             editor.putBoolean("strokeOnViews", object.get("strokeOnViews").getAsBoolean());
@@ -1125,6 +1157,26 @@ public class NekoConfig {
     public static void toggleSilenceNonContacts() {
         silenceNonContacts = !silenceNonContacts;
         preferences.edit().putBoolean("silenceNonContacts", silenceNonContacts).apply();
+    }
+
+    public static void toggleLiquidGlassEnabled() {
+        liquidGlassEnabled = !liquidGlassEnabled;
+        preferences.edit().putBoolean("liquidGlassEnabled", liquidGlassEnabled).apply();
+    }
+
+    public static void toggleLiquidGlassDynamicBlur() {
+        liquidGlassDynamicBlur = !liquidGlassDynamicBlur;
+        preferences.edit().putBoolean("liquidGlassDynamicBlur", liquidGlassDynamicBlur).apply();
+    }
+
+    public static void toggleLiquidGlassReducedEffects() {
+        liquidGlassReducedEffects = !liquidGlassReducedEffects;
+        preferences.edit().putBoolean("liquidGlassReducedEffects", liquidGlassReducedEffects).apply();
+    }
+
+    public static void setLiquidGlassIntensity(float value) {
+        liquidGlassIntensity = Math.max(0f, Math.min(1f, value));
+        preferences.edit().putFloat("liquidGlassIntensity", liquidGlassIntensity).apply();
     }
 
     public static void toggleStrokeOnViews() {

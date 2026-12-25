@@ -1,7 +1,11 @@
 package tw.nekomimi.nekogram.settings;
 
 import android.content.Context;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
@@ -13,6 +17,8 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.glass.design.GlassSlider;
 import org.telegram.ui.LaunchActivity;
 
 import java.util.ArrayList;
@@ -39,6 +45,10 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int tabsTitleTypeRow = rowId++;
     private final int tabsPositionRow = rowId++;
 
+    private final int liquidGlassEnabledRow = rowId++;
+    private final int liquidGlassDynamicBlurRow = rowId++;
+    private final int liquidGlassReducedEffectsRow = rowId++;
+    private final int liquidGlassIntensityRow = rowId++;
     private final int strokeOnViewsRow = rowId++;
 
     @Override
@@ -76,7 +86,11 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
         items.add(TextSettingsCellFactory.of(tabsPositionRow, LocaleController.getString(R.string.TabsPosition), LocaleController.getString(NekoConfig.bottomFilterTabs ? R.string.TabsPositionBottom : R.string.TabsPositionTop)).slug("tabsPosition"));
         items.add(UItem.asShadow(null));
 
-        items.add(UItem.asHeader(LocaleController.getString(R.string.LiteOptionsBlur2)));
+        items.add(UItem.asHeader(LocaleController.getString(R.string.LiquidGlassTitle)));
+        items.add(UItem.asCheck(liquidGlassEnabledRow, LocaleController.getString(R.string.LiquidGlassEnabled)).setChecked(NekoConfig.liquidGlassEnabled).slug("liquidGlassEnabled"));
+        items.add(UItem.asCheck(liquidGlassDynamicBlurRow, LocaleController.getString(R.string.LiquidGlassDynamicBlur)).setChecked(NekoConfig.liquidGlassDynamicBlur).slug("liquidGlassDynamicBlur"));
+        items.add(UItem.asCheck(liquidGlassReducedEffectsRow, LocaleController.getString(R.string.LiquidGlassReducedEffects), LocaleController.getString(R.string.LiquidGlassReducedEffectsDesc)).setChecked(NekoConfig.liquidGlassReducedEffects).slug("liquidGlassReducedEffects"));
+        items.add(UItem.asCustom(liquidGlassIntensityRow, createGlassIntensityRow()));
         items.add(UItem.asCheck(strokeOnViewsRow, LocaleController.getString(R.string.StrokeOnViews)).setChecked(NekoConfig.strokeOnViews).slug("strokeOnViews"));
         items.add(UItem.asShadow(null));
 
@@ -174,11 +188,33 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
             });
+        } else if (id == liquidGlassEnabledRow) {
+            NekoConfig.toggleLiquidGlassEnabled();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.liquidGlassEnabled);
+            }
+            actionBarBackground.invalidate();
+            parentLayout.rebuildAllFragmentViews(false, false);
+        } else if (id == liquidGlassDynamicBlurRow) {
+            NekoConfig.toggleLiquidGlassDynamicBlur();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.liquidGlassDynamicBlur);
+            }
+            actionBarBackground.invalidate();
+            parentLayout.rebuildAllFragmentViews(false, false);
+        } else if (id == liquidGlassReducedEffectsRow) {
+            NekoConfig.toggleLiquidGlassReducedEffects();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.liquidGlassReducedEffects);
+            }
+            actionBarBackground.invalidate();
+            parentLayout.rebuildAllFragmentViews(false, false);
         } else if (id == strokeOnViewsRow) {
             NekoConfig.toggleStrokeOnViews();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.strokeOnViews);
             }
+            actionBarBackground.invalidate();
         } else if (id == gooeyAvatarAnimationRow) {
             NekoConfig.toggleGooeyAvatarAnimation();
             if (view instanceof TextCheckCell) {
@@ -190,6 +226,44 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 ((TextCheckCell) view).setChecked(NekoConfig.miniSenderAvatar);
             }
         }
+    }
+
+    private View createGlassIntensityRow() {
+        Context context = getParentActivity();
+        LinearLayout container = new LinearLayout(context);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(context);
+        title.setText(LocaleController.getString(R.string.LiquidGlassIntensity));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        header.addView(title, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+        TextView value = new TextView(context);
+        value.setText(Math.round(NekoConfig.liquidGlassIntensity * 100f) + "%");
+        value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        value.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
+        header.addView(value, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        container.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 4));
+
+        GlassSlider slider = new GlassSlider(context, resourcesProvider);
+        slider.setProgress(NekoConfig.liquidGlassIntensity);
+        slider.setOnValueChangeListener((s, progress, fromUser, finished) -> {
+            value.setText(Math.round(progress * 100f) + "%");
+            if (finished) {
+                NekoConfig.setLiquidGlassIntensity(progress);
+                if (actionBarBackground != null) {
+                    actionBarBackground.invalidate();
+                }
+            }
+        });
+        container.addView(slider, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
+        return container;
     }
 
     @Override

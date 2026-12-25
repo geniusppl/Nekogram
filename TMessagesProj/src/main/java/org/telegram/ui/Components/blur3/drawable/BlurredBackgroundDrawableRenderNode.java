@@ -17,6 +17,8 @@ import androidx.annotation.RequiresApi;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.LiquidGlassEffect;
 import org.telegram.ui.Components.blur3.source.BlurredBackgroundSource;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
+import org.telegram.ui.Components.glass.design.GlassSurfaceDrawable;
 
 @RequiresApi(api = Build.VERSION_CODES.Q)
 public class BlurredBackgroundDrawableRenderNode extends BlurredBackgroundDrawable {
@@ -30,6 +32,7 @@ public class BlurredBackgroundDrawableRenderNode extends BlurredBackgroundDrawab
     private final Paint paintShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paintStrokeTop = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint paintStrokeBottom = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF sheenRect = new RectF();
 
     private boolean renderNodeInvalidated;
 
@@ -140,6 +143,11 @@ public class BlurredBackgroundDrawableRenderNode extends BlurredBackgroundDrawab
             c.drawRenderNode(renderNodeFill);
             if (liquidGlassEffect == null && Color.alpha(backgroundColor) != 0) {
                 c.drawColor(backgroundColor);
+            }
+            if (liquidGlassEffect == null && GlassMaterial.isLiquidGlassActive()) {
+                sheenRect.set(0, 0, boundProps.boundsWithPadding.width(), boundProps.boundsWithPadding.height());
+                boolean isDark = GlassMaterial.isDarkTheme();
+                GlassSurfaceDrawable.drawTopSheen(c, sheenRect, boundProps.radii[0], isDark, isDark ? 0.28f : 0.55f);
             }
         }
         if (strokeColorTop != 0) {

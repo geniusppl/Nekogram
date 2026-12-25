@@ -210,7 +210,7 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     }
 
     public void setupBlurredBackground(BlurredBackgroundDrawable drawable) {
-        drawable.setRadius(dp(20));
+        drawable.setRadius(dp(22));
         drawable.setPadding(dp(4));
         blurredBackgroundDrawable = drawable;
     }

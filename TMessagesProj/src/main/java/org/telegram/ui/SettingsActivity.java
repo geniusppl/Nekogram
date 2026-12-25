@@ -133,6 +133,7 @@ import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
@@ -275,7 +276,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
             @Override
             public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !GlassMaterial.isDynamicBlurAllowed() || iBlur3SourceGlassFrosted == null) {
                     canvas.drawRect(rectTmp, blurScrimPaint);
                     return;
                 }
@@ -286,7 +287,11 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 canvas.restore();
 
                 final int oldScrimAlpha = blurScrimPaint.getAlpha();
-                blurScrimPaint.setAlpha(ChatActivity.ACTION_BAR_BLUR_ALPHA);
+                final boolean isDark = GlassMaterial.isDarkTheme(resourceProvider);
+                final int targetAlpha = GlassMaterial.isLiquidGlassActive()
+                        ? Math.round(GlassMaterial.resolveAlpha(GlassMaterial.Variant.FROSTED, isDark, true) * 255f)
+                        : ChatActivity.ACTION_BAR_BLUR_ALPHA;
+                blurScrimPaint.setAlpha(targetAlpha);
                 canvas.drawRect(rectTmp, blurScrimPaint);
                 blurScrimPaint.setAlpha(oldScrimAlpha);
             }

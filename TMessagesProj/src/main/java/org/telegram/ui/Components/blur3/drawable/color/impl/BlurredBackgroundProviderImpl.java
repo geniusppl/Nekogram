@@ -16,37 +16,47 @@ import org.telegram.messenger.Utilities;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProvider;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundProviderBuilder;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
+
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class BlurredBackgroundProviderImpl {
+    private static float resolvePanelAlpha(boolean isDark, boolean liquidEnabled) {
+        if (!NekoConfig.liquidGlassEnabled) {
+            return liquidEnabled ? 0.85f : 0.76f;
+        }
+        return GlassMaterial.resolveAlpha(GlassMaterial.Variant.FROSTED, isDark, GlassMaterial.isDynamicBlurAllowed());
+    }
+
     public static BlurredBackgroundProvider mainTabs(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
-                final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
+                final float alpha = resolvePanelAlpha(isDark, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+                final int colorBg = GlassMaterial.adaptTintForLuminance(Theme.getColor(Theme.key_windowBackgroundWhite, r), isDark);
                 final int colorTarget = Theme.getColor(Theme.key_glass_targetMainTabs, r);
                 return solveSrcColor(colorBg, colorTarget, alpha);
             })
-            .setStrokeColorTop(0x11000000, 0x06FFFFFF)
-            .setStrokeColorBottom(0x20000000, 0x11FFFFFF)
-            .setShadowColor(0x20000000, 0x04FFFFFF)
-            .setShadowLayer(dpf2(2.667f), 0, dpf2(0.85f))
-            .setStrokeWidth(dpf2(0.4f), dpf2(0.4f))
+            .setStrokeColorTop(0xA0FFFFFF, 0x26FFFFFF)
+            .setStrokeColorBottom(0x28000000, 0x16FFFFFF)
+            .setShadowColor(0x26000000, 0x2E000000)
+            .setShadowLayer(dpf2(3.6f), 0, dpf2(1.1f))
+            .setStrokeWidth(dpf2(0.55f), dpf2(0.5f))
             .build();
     }
 
     public static BlurredBackgroundProvider topPanel(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
-                final int colorBg = Theme.getColor(Theme.key_windowBackgroundWhite, r);
+                final float alpha = resolvePanelAlpha(isDark, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+                final int colorBg = GlassMaterial.adaptTintForLuminance(Theme.getColor(Theme.key_windowBackgroundWhite, r), isDark);
                 final int colorTarget = Theme.getColor(Theme.key_glass_targetMainTopPanel, r);
                 return solveSrcColor(colorBg, colorTarget, alpha);
             })
-            .setStrokeColorTop(0x11000000, 0x06FFFFFF)
-            .setStrokeColorBottom(0x20000000, 0x11FFFFFF)
-            .setShadowColor(0x20000000, 0x04FFFFFF)
-            .setShadowLayer(dpf2(2.667f), 0, dpf2(0.85f))
-            .setStrokeWidth(dpf2(0.4f), dpf2(0.4f))
+            .setStrokeColorTop(0xA8FFFFFF, 0x24FFFFFF)
+            .setStrokeColorBottom(0x24000000, 0x14FFFFFF)
+            .setShadowColor(0x22000000, 0x24000000)
+            .setShadowLayer(dpf2(3.2f), 0, dpf2(0.95f))
+            .setStrokeWidth(dpf2(0.55f), dpf2(0.5f))
             .build();
     }
 
@@ -98,27 +108,34 @@ public class BlurredBackgroundProviderImpl {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
                 .setBackgroundColor((r, isDark) -> {
                     if (!LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR)) {
-                        return Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground);
+                        return Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, r);
                     }
-                    return Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground), isDark ? 0.85f : 0.825f);
+                    final float alpha = NekoConfig.liquidGlassEnabled
+                        ? GlassMaterial.resolveAlpha(GlassMaterial.Variant.ELEVATED, isDark, GlassMaterial.isDynamicBlurAllowed())
+                        : (isDark ? 0.85f : 0.825f);
+                    return Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, r), alpha);
                 })
-                .setStrokeColorTop(0x44FFFFFF, 0)
-                .setStrokeColorBottom(0x22FFFFFF, 0)
-                .setShadowColor(0x38000000, 0)
-                .setShadowLayer(dpf2(3.5f), 0, 0)
-                .setStrokeWidth(dpf2(2 / 3f), dpf2(2 / 3f))
+                .setStrokeColorTop(0xB8FFFFFF, 0x2EFFFFFF)
+                .setStrokeColorBottom(0x22000000, 0x16FFFFFF)
+                .setShadowColor(0x30000000, 0x48000000)
+                .setShadowLayer(dpf2(5f), 0, dpf2(1.2f))
+                .setStrokeWidth(dpf2(0.6f), dpf2(0.55f))
                 .build();
     }
 
     public static BlurredBackgroundProvider scrimMenuBackground(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
-            .setBackgroundColor((r, isDark) ->
-                Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, r), isDark ? 0.85f : 0.825f))
-            .setStrokeColorTop(0x44FFFFFF, 0)
-            .setStrokeColorBottom(0x22FFFFFF, 0)
-            .setShadowColor(0x26000000, 0)
-            .setShadowLayer(dpf2(4f), 0, 0)
-            .setStrokeWidth(dpf2(2 / 3f), dpf2(2 / 3f))
+            .setBackgroundColor((r, isDark) -> {
+                final float alpha = NekoConfig.liquidGlassEnabled
+                    ? GlassMaterial.resolveAlpha(GlassMaterial.Variant.ELEVATED, isDark, GlassMaterial.isDynamicBlurAllowed())
+                    : (isDark ? 0.85f : 0.825f);
+                return Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, r), alpha);
+            })
+            .setStrokeColorTop(0xB8FFFFFF, 0x2EFFFFFF)
+            .setStrokeColorBottom(0x22000000, 0x16FFFFFF)
+            .setShadowColor(0x2A000000, 0x44000000)
+            .setShadowLayer(dpf2(5.2f), 0, dpf2(1.2f))
+            .setStrokeWidth(dpf2(0.6f), dpf2(0.55f))
             .build();
     }
 
@@ -154,15 +171,15 @@ public class BlurredBackgroundProviderImpl {
                         return ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_chat_messagePanelBackground, r), 255);
                     }
 
-                    final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
-                    final int colorBg = Theme.getColor(Theme.key_chat_messagePanelBackground, r);
+                    final float alpha = resolvePanelAlpha(isDark, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+                    final int colorBg = GlassMaterial.adaptTintForLuminance(Theme.getColor(Theme.key_chat_messagePanelBackground, r), isDark);
                     return Theme.multAlpha(colorBg, alpha);
                 })
-                .setStrokeColorTop(0xFFFFFFFF, 0x28FFFFFF)
-                .setStrokeColorBottom(0xFFFFFFFF, 0x14FFFFFF)
-                .setShadowColor(0x20000000, 0)
-                //.setShadowLayer(dpf2(10 / 3f), 0, dpf2(2 / 3f))
-                .setStrokeWidth(dpf2(0.5f), dpf2(0.5f))
+                .setStrokeColorTop(0xD8FFFFFF, 0x30FFFFFF)
+                .setStrokeColorBottom(0x44FFFFFF, 0x18FFFFFF)
+                .setShadowColor(0x24000000, 0x26000000)
+                .setShadowLayer(dpf2(3.4f), 0, dpf2(0.8f))
+                .setStrokeWidth(dpf2(0.55f), dpf2(0.5f))
                 .build();
     }
 
@@ -174,15 +191,15 @@ public class BlurredBackgroundProviderImpl {
                             Theme.key_actionBarDefault : Theme.key_chat_topPanelBackground, r), 255);
                     }
 
-                    final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
-                    final int colorBg = Theme.getColor(Theme.key_chat_topPanelBackground, r);
+                    final float alpha = resolvePanelAlpha(isDark, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+                    final int colorBg = GlassMaterial.adaptTintForLuminance(Theme.getColor(Theme.key_chat_topPanelBackground, r), isDark);
                     return Theme.multAlpha(colorBg, alpha);
                 })
-                .setStrokeColorTop(0xFFFFFFFF, 0x20FFFFFF)
-                .setStrokeColorBottom(0xFFFFFFFF, 0x14FFFFFF)
-                .setShadowColor(0x20000000, 0)
-                //.setShadowLayer(dpf2(10 / 3f), 0, dpf2(2 / 3f))
-                .setStrokeWidth(dpf2(0.55f), dpf2(0.55f))
+                .setStrokeColorTop(0xD0FFFFFF, 0x2AFFFFFF)
+                .setStrokeColorBottom(0x38FFFFFF, 0x16FFFFFF)
+                .setShadowColor(0x20000000, 0x20000000)
+                .setShadowLayer(dpf2(2.8f), 0, dpf2(0.75f))
+                .setStrokeWidth(dpf2(0.55f), dpf2(0.5f))
                 .build();
     }
 
@@ -224,15 +241,17 @@ public class BlurredBackgroundProviderImpl {
     public static BlurredBackgroundProvider bulletin(Theme.ResourcesProvider resourcesProvider) {
         return new BlurredBackgroundProviderBuilder(resourcesProvider)
             .setBackgroundColor((r, isDark) -> {
-                final float alpha = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f;
+                final float alpha = NekoConfig.liquidGlassEnabled
+                    ? GlassMaterial.resolveAlpha(GlassMaterial.Variant.ELEVATED, isDark, GlassMaterial.isDynamicBlurAllowed())
+                    : (LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0.85f : 0.76f);
                 final int colorBg = Theme.getColor(Theme.key_undo_background, r);
                 return Theme.multAlpha(colorBg, alpha);
             })
-            //.setStrokeColorTop(0xFFFFFFFF, 0x28FFFFFF)
-            //.setStrokeColorBottom(0xFFFFFFFF, 0x14FFFFFF)
-            //.setShadowColor(0x20000000, 0)
-            //.setShadowLayer(dpf2(10 / 3f), 0, dpf2(2 / 3f))
-            .setStrokeWidth(dpf2(0.5f), dpf2(0.5f))
+            .setStrokeColorTop(0x55FFFFFF, 0x2AFFFFFF)
+            .setStrokeColorBottom(0x20FFFFFF, 0x14FFFFFF)
+            .setShadowColor(0x2E000000, 0x38000000)
+            .setShadowLayer(dpf2(4.0f), 0, dpf2(1.0f))
+            .setStrokeWidth(dpf2(0.55f), dpf2(0.5f))
             .build();
     }
 

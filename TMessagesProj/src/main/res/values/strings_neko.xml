@@ -324,6 +324,12 @@
     <string name="TabsPositionTop">Top</string>
     <string name="TabsPositionBottom">Bottom</string>
     <string name="StrokeOnViews">Glare effects</string>
+    <string name="LiquidGlassTitle">Liquid Glass</string>
+    <string name="LiquidGlassEnabled">Enable Liquid Glass</string>
+    <string name="LiquidGlassDynamicBlur">Dynamic background blur</string>
+    <string name="LiquidGlassReducedEffects">Reduce visual effects</string>
+    <string name="LiquidGlassReducedEffectsDesc">Disable chromatic dispersion, refraction, and spring swell animations to save battery.</string>
+    <string name="LiquidGlassIntensity">Glass refraction intensity</string>
     <string name="CameraInVideoMessages">Camera in Video Messages</string>
     <string name="AskCamera">Ask every time</string>
     <string name="FrontCamera">Front Camera</string>

@@ -7,6 +7,10 @@ uniform float4 radius;
 uniform float thickness;
 uniform float refract_index;
 uniform float refract_intensity;
+uniform float dispersion;
+uniform float specular_intensity;
+uniform float is_dark;
+uniform float press_amount;
 uniform float4 foreground_color_premultiplied;
 
 half sdfRect(half2 p, half4 r) {
@@ -17,30 +21,84 @@ half sdfRect(half2 p, half4 r) {
 }
 
 half4 srcOver(half4 src, half4 dst) {
-    half3 outRGB = (src.rgb + dst.rgb * (1.0 - src.a));
-    float outA = src.a + (1.0 - src.a) * dst.a;
-    return half4(outRGB, outA);
+  half3 outRGB = (src.rgb + dst.rgb * (1.0 - src.a));
+  float outA = src.a + (1.0 - src.a) * dst.a;
+  return half4(outRGB, outA);
+}
+
+half2 clampUv(half2 uv) {
+  half2 maxUv = max(half2(resolution) - half2(1.0), half2(1.0));
+  return clamp(uv, half2(0.0), maxUv);
 }
 
 half4 main(in float2 fragCoord) {
-  half2 p = fragCoord - center;
-  half sd = sdfRect(p, radius);
-  half2 uv = fragCoord;
+  half2 p = half2(fragCoord) - half2(center);
+  half sd = sdfRect(p, half4(radius));
+  half2 uv = half2(fragCoord);
+
+  half4 bgSample;
+  half3 edgeHighlight = half3(0.0);
+  half highlightAlpha = 0.0;
+
   if (sd < 0.0) {
-    half sdX = sdfRect(p + half2(1.0, 0.0), radius);
-    half sdY = sdfRect(p + half2(0.0, 1.0), radius);
+    half sdX = sdfRect(p + half2(1.0, 0.0), half4(radius));
+    half sdY = sdfRect(p + half2(0.0, 1.0), half4(radius));
+    half2 grad = half2(sdX - sd, sdY - sd);
 
-    half n_cos = max(thickness + sd, 0.0) / thickness;
+    half safeThickness = max(half(thickness), half(1.0));
+    half n_cos = max(safeThickness + sd, 0.0) / safeThickness;
     half n_cos2 = n_cos * n_cos;
-    half n_sin = sqrt(1.0 - n_cos2);
-    half3 normal = normalize(half3((sdX - sd) * n_cos, (sdY - sd) * n_cos, n_sin));
+    half n_sin = sqrt(max(1.0 - n_cos2, 0.0));
+    half3 normal = normalize(half3(grad * n_cos, max(n_sin, 0.001)));
 
-    half3 refract_vec = refract(half3(0.0, 0.0, -1.0), normal, 1.0 / refract_index);
-    half h = sd < -thickness ? thickness : sqrt(sd * (-2.0 * thickness - sd));
-    half refract_length = (h + 8.0 * thickness) / -refract_vec.z;
+    half effectiveIndex = max(half(refract_index), 1.01);
+    half3 refract_vec = refract(half3(0.0, 0.0, -1.0), normal, 1.0 / effectiveIndex);
+    half h = sd < -safeThickness ? safeThickness : sqrt(max(sd * (-2.0 * safeThickness - sd), 0.0));
+    half refract_length = (h + 6.0 * safeThickness) / max(-refract_vec.z, 0.05);
+    half2 offset = refract_vec.xy * refract_length * half(refract_intensity);
 
-    uv += refract_vec.xy * refract_length * refract_intensity;
+    if (dispersion > 0.001 && refract_intensity > 0.001) {
+      half disp = half(dispersion) * n_cos * (1.0 + half(press_amount) * 0.45);
+      half2 uvR = clampUv(uv + offset * (1.0 + disp));
+      half2 uvG = clampUv(uv + offset);
+      half2 uvB = clampUv(uv + offset * (1.0 - disp));
+      half4 sR = img.eval(float2(uvR));
+      half4 sG = img.eval(float2(uvG));
+      half4 sB = img.eval(float2(uvB));
+      bgSample = half4(sR.r, sG.g, sB.b, sG.a);
+    } else {
+      bgSample = img.eval(float2(clampUv(uv + offset)));
+    }
+
+    if (specular_intensity > 0.001) {
+      // Top-left key light + subtle bottom bounce for physical glass rim.
+      half3 keyLight = normalize(half3(-0.35, -0.82, 0.45));
+      half3 bounceLight = normalize(half3(0.32, 0.85, 0.42));
+      half fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 2.1);
+      half keySpec = pow(max(dot(normal, keyLight), 0.0), 2.4);
+      half bounceSpec = pow(max(dot(normal, bounceLight), 0.0), 3.2);
+
+      // Soft edge band confined near the outer bevel so center text stays crisp.
+      half rimBand = smoothstep(-safeThickness * 0.85, 0.0, sd);
+      half specAmount = (keySpec * 0.72 + bounceSpec * 0.28 + fresnel * 0.22) * rimBand;
+
+      // Subtle directional sheen over the upper curve.
+      half topFactor = clamp(1.0 - (p.y + size.y) / max(size.y * 1.4, 1.0), 0.0, 1.0);
+      half sheen = topFactor * topFactor * (is_dark > 0.5 ? 0.05 : 0.11);
+
+      // Press glow provides soft tactile illumination.
+      half pressGlow = half(press_amount) * (is_dark > 0.5 ? 0.08 : 0.12);
+
+      highlightAlpha = clamp((specAmount * half(specular_intensity) * (is_dark > 0.5 ? 0.42 : 0.68)) + sheen + pressGlow, 0.0, 0.45);
+      edgeHighlight = half3(1.0);
+    }
+  } else {
+    bgSample = img.eval(float2(clampUv(uv)));
   }
 
-  return srcOver(half4(foreground_color_premultiplied), img.eval(uv));
+  half4 tinted = srcOver(half4(foreground_color_premultiplied), bgSample);
+  if (highlightAlpha > 0.001) {
+    tinted = srcOver(half4(edgeHighlight * highlightAlpha, highlightAlpha), tinted);
+  }
+  return tinted;
 }

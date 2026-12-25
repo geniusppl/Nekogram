@@ -321,6 +321,12 @@
     <string name="TabsPositionTop">顶部</string>
     <string name="TabsPositionBottom">底部</string>
     <string name="StrokeOnViews">眩光效果</string>
+    <string name="LiquidGlassTitle">液态玻璃 (Liquid Glass)</string>
+    <string name="LiquidGlassEnabled">启用液态玻璃风格</string>
+    <string name="LiquidGlassDynamicBlur">动态背景模糊</string>
+    <string name="LiquidGlassReducedEffects">降低视觉效果</string>
+    <string name="LiquidGlassReducedEffectsDesc">关闭色散折射、高光动态与弹性按压动画以节省电量并提升流畅度。</string>
+    <string name="LiquidGlassIntensity">玻璃折射与质感强度</string>
     <string name="CameraInVideoMessages">视频留言中的摄像头</string>
     <string name="AskCamera">每次询问</string>
     <string name="FrontCamera">前置摄像头</string>

@@ -14,6 +14,8 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 
+import tw.nekomimi.nekogram.NekoConfig;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -150,6 +152,12 @@ public class LiteMode {
         if (flag == FLAG_CHAT_FORUM_TWOCOLUMN && AndroidUtilities.isTablet()) {
             // always enabled for tablets
             return true;
+        }
+        if (flag == FLAG_LIQUID_GLASS) {
+            if (!NekoConfig.liquidGlassEnabled || NekoConfig.liquidGlassReducedEffects || !NekoConfig.liquidGlassDynamicBlur) {
+                return false;
+            }
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (getValue() & preprocessFlag(flag)) > 0;
         }
         return (getValue() & preprocessFlag(flag)) > 0;
     }

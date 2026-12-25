@@ -49,6 +49,8 @@ import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
+import org.telegram.ui.Components.glass.design.GlassSurfaceDrawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -169,20 +171,32 @@ public abstract class BaseNekoSettingsActivity extends BaseFragment {
 
         actionBarBackground = new View(context) {
             private final Paint blurScrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint edgeHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final RectF rect = new RectF();
 
             @Override
             protected void onDraw(@NonNull Canvas canvas) {
                 var actionBarHeight = actionBarContainer.getMeasuredHeight();
                 rect.set(0, 0, getMeasuredWidth(), actionBarHeight);
+                final boolean isDark = GlassMaterial.isDarkTheme(resourcesProvider);
+                final boolean allowBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && iBlur3SourceGlassFrosted != null
+                        && GlassMaterial.isDynamicBlurAllowed();
                 blurScrimPaint.setColor(Theme.getColor(Theme.key_actionBarDefault, resourcesProvider));
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && iBlur3SourceGlassFrosted != null) {
+                if (allowBlur) {
                     iBlur3SourceGlassFrosted.draw(canvas, rect.left, rect.top, rect.right, rect.bottom);
-                    canvas.saveLayerAlpha(rect, ChatActivity.ACTION_BAR_BLUR_ALPHA);
+                    int scrimAlpha = Math.round(GlassMaterial.resolveAlpha(GlassMaterial.Variant.FROSTED, isDark, true) * 255f);
+                    canvas.saveLayerAlpha(rect, scrimAlpha);
                     canvas.drawRect(rect, blurScrimPaint);
                     canvas.restore();
                 } else {
                     canvas.drawRect(rect, blurScrimPaint);
+                }
+                if (GlassMaterial.isLiquidGlassActive()) {
+                    GlassSurfaceDrawable.drawTopSheen(canvas, rect, 0f, isDark, isDark ? 0.16f : 0.30f);
+                    edgeHighlightPaint.setColor(isDark ? 0x22FFFFFF : 0x60FFFFFF);
+                    float y = Math.max(0f, actionBarHeight - AndroidUtilities.dpf2(0.6f));
+                    canvas.drawLine(0f, y, getMeasuredWidth(), y, edgeHighlightPaint);
                 }
                 if (parentLayout != null) {
                     parentLayout.drawHeaderShadow(canvas, actionBarHeight);

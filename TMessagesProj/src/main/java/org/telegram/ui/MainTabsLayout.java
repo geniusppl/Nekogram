@@ -7,6 +7,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,6 +26,8 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedLinearLayout;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.glass.GlassTabView;
+import org.telegram.ui.Components.glass.design.GlassMaterial;
+import org.telegram.ui.Components.glass.design.GlassSurfaceDrawable;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -307,17 +310,31 @@ public class MainTabsLayout extends AnimatedLinearLayout {
 
 
 
+    private final RectF selectorRect = new RectF();
+    private final Paint selectorRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG); {
+        selectorRimPaint.setStyle(Paint.Style.STROKE);
+        selectorRimPaint.setStrokeWidth(AndroidUtilities.dpf2(0.55f));
+    }
+
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         if (drawCustomSelector) {
             final float x = animatedLongSelectedViewCenterX + animatedLongSelectedViewOffsetX;
             final float sWidth = getInterpolatedWidthByX(x, this);
             final float sHeight = getHeight() - getPaddingTop() - getPaddingBottom();
+            final float r = sHeight / 2f;
 
-            canvas.drawRoundRect(
+            selectorRect.set(
                     x - sWidth / 2f, (getHeight() - sHeight) / 2f,
-                    x + sWidth / 2f, (getHeight() + sHeight) / 2f,
-                    sHeight / 2f, sHeight / 2f, selectorPaint);
+                    x + sWidth / 2f, (getHeight() + sHeight) / 2f);
+            canvas.drawRoundRect(selectorRect, r, r, selectorPaint);
+
+            if (GlassMaterial.isLiquidGlassActive()) {
+                final boolean isDark = GlassMaterial.isDarkTheme(resourcesProvider);
+                GlassSurfaceDrawable.drawTopSheen(canvas, selectorRect, r, isDark, isDark ? 0.25f : 0.48f);
+                selectorRimPaint.setColor(isDark ? 0x36FFFFFF : 0xB8FFFFFF);
+                canvas.drawRoundRect(selectorRect, r, r, selectorRimPaint);
+            }
         }
 
         super.dispatchDraw(canvas);
