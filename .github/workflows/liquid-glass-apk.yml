@@ -112,8 +112,11 @@ jobs:
            "services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}
           JSON
           fi
-          if [ -z "$API_ID" ]; then echo "apiId=4" >> local.properties; fi
-          if [ -z "$API_HASH" ]; then echo "apiHash=014b35b6184100b085b0d0572f9b5103" >> local.properties; fi
+          grep -q '^sentryDsn=' local.properties || echo "sentryDsn=" >> local.properties
+          grep -q '^helperBotId=' local.properties || echo "helperBotId=0" >> local.properties
+          grep -q '^helperBotUsername=' local.properties || echo "helperBotUsername=" >> local.properties
+          grep -q '^mapsApiKey=' local.properties || echo "mapsApiKey=none" >> local.properties
+          cat local.properties | sed 's/=.*/=***/' 
           sed -i 's/uploadNativeSymbols = true/uploadNativeSymbols = false/; s/includeSourceContext = true/includeSourceContext = false/' TMessagesProj_App/build.gradle
           sed -i 's/include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/include "arm64-v8a"/; s/universalApk true/universalApk false/' TMessagesProj_App/build.gradle
 
@@ -121,9 +124,9 @@ jobs:
         run: |
           BUILD_TYPE="${{ inputs.build_type || 'debug' }}"
           if [ "$BUILD_TYPE" = "release" ]; then
-            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease --stacktrace
           else
-            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease --stacktrace
           fi
 
       - name: Upload arm64-v8a APK
