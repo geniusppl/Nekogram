@@ -8,7 +8,7 @@ on:
       build_type:
         description: 'Gradle build type'
         required: false
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
           - debug
@@ -114,15 +114,16 @@ jobs:
           fi
           if [ -z "$API_ID" ]; then echo "apiId=4" >> local.properties; fi
           if [ -z "$API_HASH" ]; then echo "apiHash=014b35b6184100b085b0d0572f9b5103" >> local.properties; fi
+          sed -i 's/uploadNativeSymbols = true/uploadNativeSymbols = false/; s/includeSourceContext = true/includeSourceContext = false/' TMessagesProj_App/build.gradle
           sed -i 's/include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/include "arm64-v8a"/; s/universalApk true/universalApk false/' TMessagesProj_App/build.gradle
 
       - name: Build APK
         run: |
           BUILD_TYPE="${{ inputs.build_type || 'debug' }}"
           if [ "$BUILD_TYPE" = "release" ]; then
-            ./gradlew assembleRelease
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease
           else
-            ./gradlew assembleDebug
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease
           fi
 
       - name: Upload arm64-v8a APK
