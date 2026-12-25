@@ -63,7 +63,7 @@ public final class GlassDialog {
         AlertDialog.Builder builder = builder(context, resourcesProvider)
                 .setTitle(title)
                 .setMessage(message)
-                .setPositiveButton(positiveText, (DialogInterface d, int which) -> {
+                .setPositiveButton(positiveText, (AlertDialog d, int which) -> {
                     if (onPositive != null) {
                         onPositive.run();
                     }
