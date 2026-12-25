@@ -162,6 +162,7 @@ public final class GlassDialogCards {
 
     /** The two shadow layers at alpha 1, cut out of the card, half resolution. Null on failure. */
     private static Bitmap buildShadow(int w, int h, float radius) {
+        LguiDebug.cardBake++;
         final float s = SHADOW_SCALE;
         final float m = shadowMargin();
         final int bw = Math.max(1, (int) Math.ceil((w + 2 * m) * s));
@@ -246,7 +247,8 @@ public final class GlassDialogCards {
     }
 
     private static void drawLguiCard(Canvas canvas, RectF rect, float radius, float a, int tint, boolean dark) {
-        if (!drawCachedShadow(canvas, rect, radius, a)) {
+        if (!LguiDebug.noCardShadow() && !drawCachedShadow(canvas, rect, radius, a)) {
+            LguiDebug.cardLive++;
             cardPath.rewind();
             cardPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
             canvas.save();

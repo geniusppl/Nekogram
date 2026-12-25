@@ -115,7 +115,8 @@ public final class LguiTabLens {
     }
 
     public boolean isFailed() {
-        return failed;
+        // smart-34 debug: the lens off with its bar's glass (the callers draw the flat pill)
+        return failed || (kind == KIND_TABS ? LguiDebug.flatTabs() : LguiDebug.flatBar());
     }
 
     @Nullable
@@ -160,9 +161,10 @@ public final class LguiTabLens {
     public boolean draw(Canvas canvas, int viewW, int viewH, RectF lensRect, float pillHeight, float up, float size, boolean dark,
                         Drawable backdrop, int bl, int bt, int br, int bb, int pillColor, int surfaceColor, float alpha,
                         LabelsPainter painter) {
-        if (failed || !canvas.isHardwareAccelerated() || backdrop == null || up < 0.002f) {
+        if (isFailed() || !canvas.isHardwareAccelerated() || backdrop == null || up < 0.002f) {
             return false;
         }
+        LguiDebug.shader++;
         try {
             if (shader == null) {
                 shader = LguiGlass.create();

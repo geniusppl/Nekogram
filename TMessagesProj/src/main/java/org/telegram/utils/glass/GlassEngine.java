@@ -266,6 +266,7 @@ public class GlassEngine {
     }
 
     public void invalidate() {
+        tw.nekomimi.nekogram.glass.LguiDebug.engInv++;
         otherGenerationId++;
         lguiGenerationId++;
     }
@@ -276,6 +277,7 @@ public class GlassEngine {
      * picture (LguiBackdrop), which would otherwise be taken again on every idle frame.
      */
     public void invalidateOnDraw() {
+        tw.nekomimi.nekogram.glass.LguiDebug.engInvDraw++;
         otherGenerationId++;
     }
 

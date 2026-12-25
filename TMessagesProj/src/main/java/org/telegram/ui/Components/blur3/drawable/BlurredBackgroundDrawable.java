@@ -1761,9 +1761,39 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             renderNode.endRecording();
         }
 
+        // smart-34 debug: this glass replaced by a flat fill (no shader, no blur, no capture)
+        private boolean debugFlat() {
+            if (liquidGlassEffect == null || Build.VERSION.SDK_INT < 33) {
+                return false;
+            }
+            if (liquidGlassEffect.isLgui()) {
+                return lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.flatBar() : tw.nekomimi.nekogram.glass.LguiDebug.flatTabs();
+            }
+            return liquidGlassEffect.isLguiRest() && tw.nekomimi.nekogram.glass.LguiDebug.flatOther();
+        }
+
+        private final android.graphics.Path debugFlatPath = new android.graphics.Path();
+        private final Paint debugFlatPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
         @Override
         void draw(Canvas canvas, GlassSource source) {
+            if (debugFlat()) {
+                debugFlatPath.rewind();
+                if (boundProps.hasArrow()) {
+                    debugFlatPath.addPath(boundProps.path);
+                } else {
+                    debugFlatPath.addRoundRect(boundProps.body, boundProps.shaderRadii, android.graphics.Path.Direction.CW);
+                }
+                debugFlatPaint.setColor(tw.nekomimi.nekogram.glass.LguiDebug.flatColor(backgroundColor));
+                debugFlatPaint.setAlpha(Math.round(debugFlatPaint.getAlpha() * Math.max(0f, Math.min(1f, renderNode.getAlpha()))));
+                canvas.drawPath(debugFlatPath, debugFlatPaint);
+                invalidated = true;
+                return;
+            }
             if (!renderNode.hasDisplayList() || invalidated) {
+                if (isLguiBar()) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.barRecord++;
+                }
                 record();
             }
 

@@ -80,6 +80,11 @@ public class LiquidGlassEffect {
         return lgui;
     }
 
+    /** Liquid Glass UI rest glass (title bars, search, input): LguiRestGlass. */
+    public boolean isLguiRest() {
+        return lguiRest;
+    }
+
     public void setLguiFloating(boolean floating) {
         lguiFloating = floating;
     }

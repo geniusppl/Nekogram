@@ -209,6 +209,7 @@ public final class LguiRestGlass {
 
     /** setUniforms of engine.ts for one glass. */
     public static void apply(RuntimeShader s, Lens m) {
+        LguiDebug.rest++;
         final float unit = Math.max(1e-3f, m.unitPx);
         final float density = Math.max(0.1f, AndroidUtilities.density);
         // (unit of the original: CSS px per design unit)

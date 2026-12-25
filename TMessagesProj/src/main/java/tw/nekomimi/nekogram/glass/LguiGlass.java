@@ -416,6 +416,7 @@ public final class LguiGlass {
 
     /** setUniforms of engine.ts for one glass. */
     public static void apply(RuntimeShader s, Lens m) {
+        LguiDebug.shader++;
         final float unitPx = Math.max(1e-3f, m.unitPx);
         final float dpr = m.dprOrDensity();
         // the unit of the original: CSS px per design unit; lengths of the original are px / dpr

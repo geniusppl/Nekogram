@@ -198,6 +198,7 @@ public final class LguiBackdrop {
         if (Build.VERSION.SDK_INT < 29 || w <= 0 || h <= 0) {
             return null;
         }
+        LguiDebug.capBar++;
         try {
             final NodePicture picture = new NodePicture();
             // (createBitmap scales by the picture's own size: give it one)
@@ -278,6 +279,7 @@ public final class LguiBackdrop {
             if (failed || w <= 0 || h <= 0) {
                 return false;
             }
+            LguiDebug.capBar++;
             try {
                 ensure(w, h);
                 root.setPosition(0, 0, w, h);

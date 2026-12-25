@@ -352,6 +352,7 @@ public class BaseFragmentSimpleGlass {
         }
 
         if (glassCaptureSourceCanvas != null) {
+            tw.nekomimi.nekogram.glass.LguiDebug.fragCap++;
             glassCaptureSourceCanvas.setCapture(capture);
             glassCaptureSourceCanvas.setRootView(contentView);
             glassCaptureSourceCanvas.setAllowDownsample(!glassEngine.hasScrollEdges());

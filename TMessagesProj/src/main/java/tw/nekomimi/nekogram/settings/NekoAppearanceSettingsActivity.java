@@ -46,6 +46,11 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int glassPreviewRow = rowId++;
     private final int glassTransparencyRow = rowId++;
     private final int glassStyleRow = rowId++;
+    private final int dbgBarRow = rowId++;
+    private final int dbgTabsRow = rowId++;
+    private final int dbgCardShadowRow = rowId++;
+    private final int dbgOtherRow = rowId++;
+    private final int dbgHudRow = rowId++;
 
     private GlassPreviewCell glassPreview;
 
@@ -95,6 +100,14 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                             // the shader did not compile on this device: the glass fell back to the simple path
                             : LocaleController.getString(R.string.GlassStyleLgui) + (android.os.Build.VERSION.SDK_INT >= 33 && !tw.nekomimi.nekogram.glass.LguiGlass.probe()
                             ? " " + LocaleController.getString(R.string.GlassStyleUnavailable) : "")).slug("glassStyle"));
+            if (NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_LGUI && NekoGlass.isLguiStyle()) {
+                // smart-34 diagnostic switches (Liquid Glass UI only; off = a flat fill instead)
+                items.add(UItem.asCheck(dbgBarRow, "调试：底栏玻璃").slug("nekoDbgLguiBar").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR)));
+                items.add(UItem.asCheck(dbgTabsRow, "调试：文件夹标签玻璃").slug("nekoDbgLguiTabs").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS)));
+                items.add(UItem.asCheck(dbgCardShadowRow, "调试：聊天卡片阴影").slug("nekoDbgLguiCardShadow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW)));
+                items.add(UItem.asCheck(dbgOtherRow, "调试：其他玻璃（标题栏/搜索框/输入框）").slug("nekoDbgLguiOther").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER)));
+                items.add(UItem.asCheck(dbgHudRow, "调试：显示性能面板").slug("nekoDbgLguiHud").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD)));
+            }
             items.add(UItem.asShadow(null));
             if (glassPreview == null && getContext() != null) {
                 glassPreview = new GlassPreviewCell(getContext());
@@ -226,6 +239,18 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
             });
+        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow) {
+            final String key = id == dbgBarRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR
+                    : id == dbgTabsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS
+                    : id == dbgCardShadowRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW
+                    : id == dbgOtherRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER
+                    : tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD;
+            final boolean on = tw.nekomimi.nekogram.glass.LguiDebug.toggle(key);
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(on);
+            }
+            // takes effect at once: the screens behind are built again
+            parentLayout.rebuildAllFragmentViews(false, false);
         } else if (id == glassStyleRow) {
             ArrayList<String> arrayList = new ArrayList<>();
             ArrayList<Integer> types = new ArrayList<>();
