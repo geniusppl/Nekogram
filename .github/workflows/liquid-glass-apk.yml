@@ -67,6 +67,7 @@ jobs:
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
         run: |
           touch local.properties
 
@@ -78,8 +79,18 @@ jobs:
               echo "keyAlias=$KEY_ALIAS"
               echo "keyPassword=$KEY_PASSWORD"
             } >> local.properties
+          elif [ -n "$SIGNING_PASSPHRASE" ]; then
+            base64 --decode .github/signing/release.p12.enc.b64 > "$RUNNER_TEMP/release.p12.enc"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$RUNNER_TEMP/release.p12.enc" -out "$RUNNER_TEMP/release.p12" -pass env:SIGNING_PASSPHRASE
+            {
+              echo "storeFile=$RUNNER_TEMP/release.p12"
+              echo "storePassword=$SIGNING_PASSPHRASE"
+              echo "keyAlias=smartboost"
+              echo "keyPassword=$SIGNING_PASSPHRASE"
+            } >> local.properties
           else
-            echo "::notice::KEYSTORE_* secrets not set; Gradle will use default debug signing."
+            echo "::error::SIGNING_PASSPHRASE secret is missing"
+            exit 1
           fi
 
           if [ -n "$API_ID" ]; then
