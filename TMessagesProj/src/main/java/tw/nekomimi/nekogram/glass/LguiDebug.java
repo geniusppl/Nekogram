@@ -320,8 +320,8 @@ public final class LguiDebug {
             lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft;
             final int gc = fmGpuCnt;
             lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep;
-            lines[5] = "tabRec " + tm(T_TAB_REC) + " tabShot " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
-            lines[6] = "barRec " + tm(T_BAR_REC) + " barShot " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
+            lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
+            lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
             lines[7] = "lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
             capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = 0;
             resetTimes();

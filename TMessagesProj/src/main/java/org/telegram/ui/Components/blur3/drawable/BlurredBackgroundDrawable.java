@@ -1228,86 +1228,19 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private final RenderNode renderNodeFill = new RenderNode("BlurredFill");
         private final Paint paintShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LiquidGlassEffect liquidGlassEffect;
-        /** The bar-ness the effect was made for (see lguiBar). */
-        private boolean liquidGlassEffectBar;
-        private boolean invalidated = true;
-
         /*
-         * Liquid Glass UI on a bar: its glass is rendered once into a bitmap (rest glass) at ≤ 2 px
-         * per dp, and the bitmap drawn, so that the heavy material does not run again on every frame
-         * the page moves behind it. Taken again when the page changed (LguiBackdrop), at most every
-         * RECAPTURE_MS, and once more when it rests.
+         * smart-40: the bar's glass is drawn live (see record()): no picture, no second renderer.
+         * The retake / soft-invalidate machinery below only re-records (cheap) when asked.
          */
-        private Bitmap lguiRestBitmap;
-        private long lguiRestTakenAt;
         private boolean lguiRestFailed;
         private float lguiFillScale = 1f, lguiFillTx, lguiFillTy;
-        private final Paint lguiBitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-        /** The size of the glass the picture was taken at, and of the last record. */
-        private int lguiRestW, lguiRestH, lguiLastW, lguiLastH;
+        private int lguiLastW, lguiLastH;
         private long lguiLastRecordAt;
-        /*
-         * smart-31: one pending retake at most, armed only by a record() that was turned away
-         * (too soon after the last picture) or drew the live glass (the bar changing size). It is
-         * never armed by a draw, so a bar at rest draws its bitmap and nothing else, every frame.
-         */
         private boolean lguiRetakePosted;
-        /**
-         * A new picture is wanted: something asked for the glass again (invalidate(): the page
-         * moved, colours, bounds, settings). A record() nobody asked for (the engine re-recording
-         * display lists) keeps the picture it has.
-         */
         private boolean lguiWant = true;
-        /** The bitmap's own placement (it may be of an earlier, lower-res record). */
-        private float lguiRestScale = 1f, lguiRestTx, lguiRestTy;
-        /*
-         * smart-32: while the page moves the picture is taken at 1 px per dp (lguiLowRes) and
-         * asynchronously (LguiBackdrop.AsyncShot), the bar keeping its last picture until the new
-         * one is back; once the page rests one more at the full 2 px per dp (lguiFullRetake).
-         */
-        private boolean lguiRestLowRes;
         private boolean lguiForceFull;
-        private LguiBackdrop.AsyncShot lguiAsync;
-        /** smart-39: the 1 px per dp pictures get a reader of their own (no reader made again on each switch). */
-        private LguiBackdrop.AsyncShot lguiAsyncLow;
-        /** smart-39: a request still on its way (≤ this long): no second one, the next one when it is back. */
-        private static final long SHOT_IN_FLIGHT_MAX_NS = 1500_000_000L;
-
-        private boolean lguiShotInFlight() {
-            return lguiShotPending && lguiShotAskedAt != 0 && System.nanoTime() - lguiShotAskedAt < SHOT_IN_FLIGHT_MAX_NS;
-        }
-        private int lguiShotToken;
-        private int lguiShotW, lguiShotH;
-        private float lguiShotScale = 1f, lguiShotTx, lguiShotTy;
-        private boolean lguiShotLowRes;
         private boolean lguiFullPosted;
-        /** A 1 px per dp picture was asked for: one at full res is owed once the page rests. */
         private boolean lguiNeedFull;
-        /** An asked picture not back yet (since lguiRestTakenAt). */
-        private boolean lguiShotPending;
-        private long lguiShotAskedAt;
-        /** smart-38: the folder tabs' track takes a picture no more often than this, and none while the page moves. */
-        private static final long TAB_TRACK_MIN_GAP_MS = 600;
-        private final LguiBackdrop.AsyncShot.Callback lguiShotCallback = (bitmap, token) -> {
-            if (token != lguiShotToken || !isLguiBar()) {
-                return;
-            }
-            lguiShotPending = false;
-            if (lguiShotAskedAt != 0) {
-                tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_SHOT : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_SHOT, System.nanoTime() - lguiShotAskedAt);
-                lguiShotAskedAt = 0;
-            }
-            lguiRestBitmap = bitmap;
-            lguiRestW = lguiShotW;
-            lguiRestH = lguiShotH;
-            lguiRestScale = lguiShotScale;
-            lguiRestTx = lguiShotTx;
-            lguiRestTy = lguiShotTy;
-            lguiRestLowRes = lguiShotLowRes;
-            // draw it: record() keeps it (nothing new asked for) and records the bitmap
-            invalidated = true;
-            invalidateSelf();
-        };
         private final Runnable lguiFullRetake = new Runnable() {
             @Override
             public void run() {
@@ -1424,8 +1357,12 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void invalidateSoft() {
-            if (!isLguiBar() || lguiRestBitmap == null || lguiRestFailed) {
+            if (!isLguiBar()) {
                 invalidate();
+                return;
+            }
+            if (renderNode.hasDisplayList() && !invalidated) {
+                // smart-40: the live glass shows content changes by itself (the source node is drawn by reference)
                 return;
             }
             lguiSoftAt = android.os.SystemClock.uptimeMillis();
@@ -1539,7 +1476,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffectBar != lguiBar) {
                 renderNodeFill.setRenderEffect(null);
                 liquidGlassEffect = new LiquidGlassEffect(renderNodeFill, liquidGlassEffectBar = lguiBar);
-                lguiRestBitmap = null;
             }
             final Rect b = boundProps.boundsWithPadding;
             final float sL = b.left + getSourceOffsetX();
@@ -1568,7 +1504,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             // smart-32: while the page moves (or the bar changes size) 1 px per dp, at rest 2
             final boolean lguiSizeMoving = (b.width() != lguiLastW || b.height() != lguiLastH)
                 && lguiNow - lguiLastRecordAt < LguiBackdrop.RECAPTURE_MS;
-            final boolean lguiLowRes = lguiBarNow && !lguiForceFull && (LguiBackdrop.isMoving() || lguiSizeMoving);
+            final boolean lguiLowRes = false; // smart-40: live glass, always at the DPR cap
             final float lguiScale = lguiBarNow && downsample <= 1
                 ? Math.max(1f, org.telegram.messenger.AndroidUtilities.density / (lguiLowRes ? 1f : 2f)) : 0f;
             if (lguiScale > 1f) {
@@ -1622,65 +1558,20 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 );
             }
 
-            // Liquid Glass UI on a bar: what this record does with the glass (see lguiRestBitmap)
+            // smart-40: no picture any more (smart-29..39 pictured the bar's glass through a second
+            // HardwareRenderer + ImageReader: it shares the app's one RenderThread and stalled it for
+            // seconds on device). The glass is drawn live on the app's own renderer: renderNodeFill
+            // records the source (its RenderNode drawn by reference, so it stays live without a new
+            // record) with the LGUI mip chain + RuntimeShader as its RenderEffect, renderNode draws
+            // renderNodeFill. The source never holds this glass (no recursion).
             final long now = lguiNow;
-            final boolean lguiPictured = lguiBarNow && !lguiRestFailed && Color.alpha(backgroundColor) != 255;
-            // the bar changing size frame after frame (an animation): the live glass until it stops
-            final boolean lguiLive = lguiPictured
-                && (b.width() != lguiLastW || b.height() != lguiLastH)
-                && now - lguiLastRecordAt < tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS;
-            // a picture of this size that nobody asked to be taken again, or one taken a moment
-            // ago: keep it (in the second case take the next one a little later)
-            final boolean lguiTooSoon = now - lguiRestTakenAt < tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS;
-            boolean lguiKeep = lguiPictured && !lguiLive && lguiRestBitmap != null
-                && b.width() == lguiRestW && b.height() == lguiRestH
-                && (!lguiWant || lguiTooSoon);
-            if (!lguiKeep && lguiPictured && !lguiLive && lguiRestBitmap != null
-                    && b.width() == lguiRestW && b.height() == lguiRestH && lguiShotInFlight()) {
-                // smart-39: a picture is on its way: the last one meanwhile, nothing recorded (lguiWant kept)
-                lguiKeep = true;
-            }
-            if (lguiPictured && !lguiKeep && !lguiLive && lguiRestBitmap != null
-                    && b.width() == lguiRestW && b.height() == lguiRestH
-                    && !lguiShotInFlight()) {
-                // smart-33: a heavy picture of a glass that has one of its size
-                final boolean syncOnly = Build.VERSION.SDK_INT < 29 || (lguiAsync != null && lguiAsync.isFailed()) || (lguiAsyncLow != null && lguiAsyncLow.isFailed());
-                if (syncOnly && lguiLowRes) {
-                    // the synchronous fallback stalls the UI thread: none while scrolling, one when it rests
-                    lguiKeep = true;
-                    lguiWant = false;
-                    lguiNeedFull = true;
-                    postLguiFull(LguiBackdrop.MOTION_MS + 10);
-                } else if (!LguiBackdrop.admitCapture()) {
-                    // failsafe: asked for too often at rest, the last picture until a real trigger
-                    lguiKeep = true;
-                    lguiWant = false;
-                }
-            }
-            // smart-38: the folder tabs' track (the hybrid glass that is not floating) takes no picture
-            // while the page moves under it: each one runs the full material over the whole strip and
-            // stalled every frame (~400 ms) on device. The last picture is kept; one when it rests.
-            if (lguiPictured && !lguiKeep && !lguiFloating && !lguiForceFull && !lguiLive
-                    && lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH
-                    && (LguiBackdrop.isMoving() || lguiSizeMoving || now - lguiRestTakenAt < TAB_TRACK_MIN_GAP_MS)) {
-                lguiKeep = true;
-                lguiWant = false;
-                lguiNeedFull = true;
-                postLguiFull(Math.max(LguiBackdrop.MOTION_MS + 10, TAB_TRACK_MIN_GAP_MS - (now - lguiRestTakenAt)));
-                tw.nekomimi.nekogram.glass.LguiDebug.tabKeep++;
-            }
             lguiLastRecordAt = now;
             lguiLastW = b.width();
             lguiLastH = b.height();
 
             Canvas c;
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui()) {
-                if (lguiKeep) {
-                    // (nothing is recorded: the node is drawn only into the next picture)
-                    if (lguiWant) {
-                        postLguiRetake(tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS - (now - lguiRestTakenAt));
-                    }
-                } else
+                final long tl = System.nanoTime();
                 // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
                 liquidGlassEffect.recordLgui(pc -> {
                     if (lguiScale > 1f) {
@@ -1699,6 +1590,10 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                         pc.restore();
                     }
                 });
+                if (lguiBarNow) {
+                    // HUD: the live material's record (the slots that timed the old capture)
+                    tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_SHOT : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_SHOT, System.nanoTime() - tl);
+                }
             } else {
             c = renderNodeFill.beginRecording();
             if (downsample > 1) {
@@ -1713,92 +1608,10 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             renderNodeFill.endRecording();
             }
 
-            // Liquid Glass UI on a bar: the picture of its glass, taken now (see lguiRestBitmap)
-            Bitmap rest = null;
-            if (lguiKeep) {
-                rest = lguiRestBitmap;
-            } else if (lguiLive) {
-                // one picture when it stops
-                postLguiRetake(tw.nekomimi.nekogram.glass.LguiBackdrop.RECAPTURE_MS + 16);
-            } else if (lguiPictured) {
-                // (the node also holds the mip chain right of and below the glass: only the glass is pictured)
-                final int snapW = Math.max(1, Math.min(renderNodeFill.getWidth(), (int) Math.ceil((b.width() - lguiFillTx) / lguiFillScale) + 1));
-                final int snapH = Math.max(1, Math.min(renderNodeFill.getHeight(), (int) Math.ceil((b.height() - lguiFillTy) / lguiFillScale) + 1));
-                // smart-32: asked of a renderer of its own, the bar drawing its last picture until it is back
-                boolean asked = false;
-                // smart-39: one request at a time, also while the page moves (a wanted one follows when it is back)
-                final boolean inFlight = lguiShotInFlight();
-                final boolean wantAfter = inFlight && lguiWant;
-                if (inFlight) {
-                    // (asked already, nothing new since: wait for it, the live glass meanwhile)
-                    asked = true;
-                } else if (Build.VERSION.SDK_INT >= 29) {
-                    if (lguiLowRes ? lguiAsyncLow == null : lguiAsync == null) {
-                        if (lguiLowRes) {
-                            lguiAsyncLow = new LguiBackdrop.AsyncShot();
-                        } else {
-                            lguiAsync = new LguiBackdrop.AsyncShot();
-                        }
-                    }
-                    final LguiBackdrop.AsyncShot shot = lguiLowRes ? lguiAsyncLow : lguiAsync;
-                    if (!shot.isFailed()) {
-                        asked = shot.request(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy, ++lguiShotToken, lguiShotCallback);
-                    }
-                }
-                if (inFlight) {
-                    rest = lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH ? lguiRestBitmap : null;
-                } else if (asked) {
-                    lguiShotPending = true;
-                    lguiShotAskedAt = System.nanoTime();
-                    lguiShotW = b.width();
-                    lguiShotH = b.height();
-                    lguiShotScale = lguiFillScale;
-                    lguiShotTx = lguiFillTx;
-                    lguiShotTy = lguiFillTy;
-                    lguiShotLowRes = lguiLowRes;
-                    // the last picture meanwhile (none of this size yet: the live glass, this once)
-                    rest = lguiRestBitmap != null && b.width() == lguiRestW && b.height() == lguiRestH ? lguiRestBitmap : null;
-                    tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
-                } else {
-                    rest = tw.nekomimi.nekogram.glass.LguiBackdrop.snapshot(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy);
-                    if (rest == null) {
-                        // keep the live glass (smart-29) where the picture cannot be taken
-                        lguiRestFailed = true;
-                    } else {
-                        tw.nekomimi.nekogram.glass.LguiBackdrop.watch(lguiBackdropWatcher);
-                        lguiRestW = b.width();
-                        lguiRestH = b.height();
-                        lguiRestScale = lguiFillScale;
-                        lguiRestTx = lguiFillTx;
-                        lguiRestTy = lguiFillTy;
-                        lguiRestLowRes = lguiLowRes;
-                    }
-                }
-                if (!inFlight) {
-                    lguiRestTakenAt = now;
-                    lguiNeedFull = lguiLowRes;
-                    lguiForceFull = false;
-                }
-                lguiWant = wantAfter;
-                if (lguiLowRes) {
-                    // the full picture once the page rests
-                    postLguiFull(LguiBackdrop.MOTION_MS + 10);
-                }
-            }
-            if (!lguiKeep) {
-                lguiRestBitmap = rest != null ? rest : (lguiPictured && !lguiLive ? lguiRestBitmap : null);
-            }
-
             c = renderNode.beginRecording();
             if (Color.alpha(backgroundColor) == 255) {
                 // nothing shows through an opaque tint (the glass without blur)
                 c.drawColor(backgroundColor);
-            } else if (rest != null) {
-                c.save();
-                c.translate(lguiRestTx, lguiRestTy);
-                c.scale(lguiRestScale, lguiRestScale);
-                c.drawBitmap(rest, 0, 0, lguiBitmapPaint);
-                c.restore();
             } else {
                 c.drawRenderNode(renderNodeFill);
                 if (liquidGlassEffect == null && Color.alpha(backgroundColor) != 0) {
@@ -1887,7 +1700,6 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         void discard() {
             renderNode.discardDisplayList();
             renderNodeFill.discardDisplayList();
-            lguiRestBitmap = null;
             tw.nekomimi.nekogram.glass.LguiBackdrop.unwatch(lguiBackdropWatcher);
             org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(lguiRetake);
             lguiRetakePosted = false;
@@ -1897,19 +1709,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             lguiSoftPosted = false;
             lguiPropsSig = null;
             lguiColorSigSet = false;
-            lguiShotToken++;
-            lguiShotPending = false;
             lguiNeedFull = false;
-            if (Build.VERSION.SDK_INT >= 29) {
-                if (lguiAsync != null) {
-                    lguiAsync.release();
-                    lguiAsync = null;
-                }
-                if (lguiAsyncLow != null) {
-                    lguiAsyncLow.release();
-                    lguiAsyncLow = null;
-                }
-            }
             lguiWant = true;
             invalidated = true;
         }

@@ -196,7 +196,7 @@ public final class LguiTabLens {
                 dropFrozen();
             }
             // fully up: the page pictured once (frozen), the canvas the whole width of the view
-            final boolean useFrozen = up >= 0.999f && !frozenFailed;
+            final boolean useFrozen = false; // smart-40: no frozen picture (it needed a second renderer); always live
             if (useFrozen && frozen != null && (l < frozenL || r > frozenR || t < frozenT || b > frozenB)) {
                 dropFrozen();
             }
@@ -288,9 +288,6 @@ public final class LguiTabLens {
             matrix.setTranslate(-cl, -ct);
             matrix.postScale(1f / ss, 1f / ss);
             labelsShader.setLocalMatrix(matrix);
-            if (useFrozen && drawFrozen(canvas, m, cl, ct, cr, cb, nodeW, nodeH, ss, l, t, r, b, maxLod, back, tabs, viewW, viewH)) {
-                return true;
-            }
             atlas.record(node, nodeW, nodeH, 0, maxLod, m, back);
             LguiGlass.apply(shader, m);
             LguiGlass.setInputs(shader, null, tabs ? null : labelsShader, true);
@@ -309,76 +306,4 @@ public final class LguiTabLens {
         }
     }
 
-    /**
-     * The lens over the frozen picture: taken once (the mip chain recorded and pictured into a
-     * hardware bitmap), then only the uniforms change and the lens is drawn with a Paint shader.
-     * False when the picture cannot be had (the caller draws the lens as before).
-     */
-    private boolean drawFrozen(Canvas canvas, LguiGlass.Lens m, int cl, int ct, int cr, int cb, int nodeW, int nodeH, float ss,
-                               int l, int t, int r, int b, float maxLod, LguiGlass.Painter back, boolean tabs, int viewW, int viewH) {
-        if (frozen == null) {
-            frozenAtlas.record(frozenNode, nodeW, nodeH, 0, maxLod, m, back);
-            final Bitmap bitmap = LguiBackdrop.snapshot(frozenNode, Math.max(1, frozenNode.getWidth()), Math.max(1, frozenNode.getHeight()), 1f, 0f, 0f);
-            frozenNode.discardDisplayList();
-            if (bitmap == null) {
-                frozenFailed = true;
-                return false;
-            }
-            if (paintShader == null) {
-                paintShader = LguiGlass.create();
-                if (paintShader == null) {
-                    frozenFailed = true;
-                    return false;
-                }
-            }
-            frozen = bitmap;
-            frozenShader = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-            frozenShader.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
-            frozenL = cl;
-            frozenT = ct;
-            frozenR = cr;
-            frozenB = cb;
-            frozenW = nodeW;
-            frozenH = nodeH;
-            frozenViewW = viewW;
-            frozenViewH = viewH;
-            frozenLevel0W = m.level0W;
-            frozenLevel0H = m.level0H;
-            frozenLevels = m.levels;
-            frozenSkip = m.skip;
-            System.arraycopy(m.levelY, 0, frozenLevelY, 0, Math.min(frozenLevelY.length, m.levelY.length));
-        } else {
-            m.level0W = frozenLevel0W;
-            m.level0H = frozenLevel0H;
-            m.levels = frozenLevels;
-            m.skip = frozenSkip;
-            System.arraycopy(frozenLevelY, 0, m.levelY, 0, Math.min(frozenLevelY.length, m.levelY.length));
-        }
-        LguiGlass.apply(paintShader, m);
-        LguiGlass.setInputs(paintShader, frozenShader, tabs ? null : labelsShader, false);
-        lensPaint.setShader(paintShader);
-        // only the lens' own rect is shaded, in a layer of the lens' px (≤ 2 per dp), then scaled up
-        final int rx0 = Math.max(0, (int) Math.floor((l - frozenL) / ss));
-        final int ry0 = Math.max(0, (int) Math.floor((t - frozenT) / ss));
-        final int rx1 = Math.min(frozenW, (int) Math.ceil((r - frozenL) / ss));
-        final int ry1 = Math.min(frozenH, (int) Math.ceil((b - frozenT) / ss));
-        if (rx1 <= rx0 || ry1 <= ry0) {
-            return true;
-        }
-        lensNode.setPosition(0, 0, rx1 - rx0, ry1 - ry0);
-        final RecordingCanvas rc = lensNode.beginRecording(rx1 - rx0, ry1 - ry0);
-        try {
-            rc.translate(-rx0, -ry0);
-            rc.drawRect(rx0, ry0, rx1, ry1, lensPaint);
-        } finally {
-            lensNode.endRecording();
-        }
-        canvas.save();
-        canvas.clipRect(l, t, r, b);
-        canvas.translate(frozenL + rx0 * ss, frozenT + ry0 * ss);
-        canvas.scale(ss, ss);
-        canvas.drawRenderNode(lensNode);
-        canvas.restore();
-        return true;
-    }
 }
