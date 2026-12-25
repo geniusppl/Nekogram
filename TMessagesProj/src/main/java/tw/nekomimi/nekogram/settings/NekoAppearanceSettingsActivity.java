@@ -51,6 +51,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int dbgCardShadowRow = rowId++;
     private final int dbgOtherRow = rowId++;
     private final int dbgHudRow = rowId++;
+    private final int dbgMenuFlowRow = rowId++;
 
     private GlassPreviewCell glassPreview;
 
@@ -107,6 +108,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 items.add(UItem.asCheck(dbgCardShadowRow, "调试：聊天卡片阴影").slug("nekoDbgLguiCardShadow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW)));
                 items.add(UItem.asCheck(dbgOtherRow, "调试：其他玻璃（标题栏/搜索框/输入框）").slug("nekoDbgLguiOther").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER)));
                 items.add(UItem.asCheck(dbgHudRow, "调试：显示性能面板").slug("nekoDbgLguiHud").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD)));
+                items.add(UItem.asCheck(dbgMenuFlowRow, "调试：菜单流动动画").slug("nekoDbgLguiMenuFlow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_MENU_FLOW)));
             }
             items.add(UItem.asShadow(null));
             if (glassPreview == null && getContext() != null) {
@@ -239,11 +241,12 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
             });
-        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow) {
+        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow || id == dbgMenuFlowRow) {
             final String key = id == dbgBarRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR
                     : id == dbgTabsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS
                     : id == dbgCardShadowRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW
                     : id == dbgOtherRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER
+                    : id == dbgMenuFlowRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_MENU_FLOW
                     : tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD;
             final boolean on = tw.nekomimi.nekogram.glass.LguiDebug.toggle(key);
             if (view instanceof TextCheckCell) {

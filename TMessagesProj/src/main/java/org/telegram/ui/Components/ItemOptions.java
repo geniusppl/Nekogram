@@ -1874,6 +1874,7 @@ public class ItemOptions {
         }
 
         actionBarPopupWindow.setScaleOut(scaleOut);
+        actionBarPopupWindow.nekoGlassAnchor = scrimView;
         actionBarPopupWindow.showAtLocation(
             container,
             0,

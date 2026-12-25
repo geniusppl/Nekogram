@@ -69,8 +69,8 @@ public final class GlassPopup {
      * paddings so the menu layout does not move.
      */
     public static final class Background extends Drawable {
-        private final View host;
-        private final Rect padding = new Rect();
+        final View host;
+        final Rect padding = new Rect();
         private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint blurPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -78,7 +78,9 @@ public final class GlassPopup {
         private final RectF rect = new RectF();
         private final Matrix matrix = new Matrix();
         private final int[] loc = new int[2];
-        private int color = Color.WHITE;
+        int color = Color.WHITE;
+        /** While the gooey motion draws this popup's glass itself (GlassPopupGooey). */
+        boolean gooeyHidden;
         private int alpha = 255;
         private Bitmap blur;
         private BitmapShader blurShader;
@@ -119,7 +121,7 @@ public final class GlassPopup {
         public void draw(@NonNull Canvas canvas) {
             final Rect b = getBounds();
             rect.set(b.left + padding.left, b.top + padding.top, b.right - padding.right, b.bottom - padding.bottom);
-            if (rect.width() <= 1 || rect.height() <= 1 || alpha <= 0) {
+            if (rect.width() <= 1 || rect.height() <= 1 || alpha <= 0 || gooeyHidden) {
                 return;
             }
             final float a = alpha / 255f;
@@ -242,6 +244,10 @@ public final class GlassPopup {
                     final float scale = root.getWidth() / (float) Math.max(1, bitmap.getWidth());
                     for (Background bg : backgrounds) {
                         bg.setBlur(bitmap, scale, rootLoc[0], rootLoc[1]);
+                    }
+                    // Liquid Glass UI: GlassSelect's opening (swells out of the anchor, neck snaps, options stagger in)
+                    if (GlassPopupGooey.start(window, anchor, backgrounds, bitmap, scale)) {
+                        return;
                     }
                 }
             } catch (Throwable e) {

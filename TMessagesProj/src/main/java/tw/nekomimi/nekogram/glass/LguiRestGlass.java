@@ -105,6 +105,8 @@ public final class LguiRestGlass {
         public float lightX, lightY, lightR, lightAmount;
         /** View alpha. */
         public float alpha = 1f;
+        /** Device px per CSS px of the canvas drawn into (0 = the screen's density). */
+        public float density;
 
         public Lens reset() {
             final Lens d = new Lens();
@@ -120,7 +122,7 @@ public final class LguiRestGlass {
             tuneRim = d.tuneRim; tuneRimWidth = d.tuneRimWidth; tuneFresnel = d.tuneFresnel; tuneInner = d.tuneInner;
             tuneReflection = d.tuneReflection; tuneCaustic = d.tuneCaustic;
             bendCurve = d.bendCurve; bendDepth = d.bendDepth; saturation = d.saturation; frostEdge = d.frostEdge;
-            lightX = d.lightX; lightY = d.lightY; lightR = d.lightR; lightAmount = d.lightAmount; alpha = d.alpha;
+            lightX = d.lightX; lightY = d.lightY; lightR = d.lightR; lightAmount = d.lightAmount; alpha = d.alpha; density = d.density;
             return this;
         }
 
@@ -211,7 +213,7 @@ public final class LguiRestGlass {
     public static void apply(RuntimeShader s, Lens m) {
         LguiDebug.rest++;
         final float unit = Math.max(1e-3f, m.unitPx);
-        final float density = Math.max(0.1f, AndroidUtilities.density);
+        final float density = Math.max(0.1f, m.density > 0f ? m.density : AndroidUtilities.density);
         // (unit of the original: CSS px per design unit)
         final float unitCss = unit / density;
         f(s, "uSize", Math.max(1f, m.canvasW), Math.max(1f, m.canvasH));

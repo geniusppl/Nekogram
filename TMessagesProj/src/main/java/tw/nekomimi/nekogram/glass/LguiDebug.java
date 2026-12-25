@@ -36,8 +36,10 @@ public final class LguiDebug {
     public static final String KEY_CARD_SHADOW = "nekoDbgLguiCardShadow";
     public static final String KEY_OTHER = "nekoDbgLguiOther";
     public static final String KEY_HUD = "nekoDbgLguiHud";
+    /** smart-35: GlassSelect's open/close motion (gooey stretch) on popup menus. */
+    public static final String KEY_MENU_FLOW = "nekoDbgLguiMenuFlow";
 
-    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true;
+    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true;
     private static boolean loaded;
 
     private static SharedPreferences prefs() {
@@ -56,8 +58,14 @@ public final class LguiDebug {
             cardShadow = p.getBoolean(KEY_CARD_SHADOW, true);
             other = p.getBoolean(KEY_OTHER, true);
             hud = p.getBoolean(KEY_HUD, true);
+            menuFlow = p.getBoolean(KEY_MENU_FLOW, true);
         } catch (Throwable ignore) {
         }
+    }
+
+    public static boolean menuFlowOn() {
+        load();
+        return menuFlow;
     }
 
     public static boolean get(String key) {
@@ -67,6 +75,7 @@ public final class LguiDebug {
             case KEY_TABS: return tabs;
             case KEY_CARD_SHADOW: return cardShadow;
             case KEY_OTHER: return other;
+            case KEY_MENU_FLOW: return menuFlow;
             default: return hud;
         }
     }
@@ -79,6 +88,7 @@ public final class LguiDebug {
             case KEY_TABS: tabs = v; break;
             case KEY_CARD_SHADOW: cardShadow = v; break;
             case KEY_OTHER: other = v; break;
+            case KEY_MENU_FLOW: menuFlow = v; break;
             default: hud = v; break;
         }
         try {

@@ -983,7 +983,14 @@ public class ActionBarPopupWindow extends PopupWindow {
         return windowAnimatorSet;
     }
 
+    /** Liquid Glass UI: the view the menu swells out of when shown with showAtLocation (null = none). */
+    public View nekoGlassAnchor;
+
     public void startAnimation() {
+        if (tw.nekomimi.nekogram.glass.GlassPopupGooey.isRunning(this)) {
+            // GlassSelect's opening plays the glass and the options itself
+            return;
+        }
         if (animationEnabled) {
             if (windowAnimatorSet != null) {
                 return;
@@ -1080,7 +1087,7 @@ public class ActionBarPopupWindow extends PopupWindow {
     public void showAtLocation(View parent, int gravity, int x, int y) {
         super.showAtLocation(parent, gravity, x, y);
         unregisterListener();
-        tw.nekomimi.nekogram.glass.GlassPopup.onShow(this, parent);
+        tw.nekomimi.nekogram.glass.GlassPopup.onShow(this, nekoGlassAnchor != null && nekoGlassAnchor.isAttachedToWindow() ? nekoGlassAnchor : parent);
     }
 
     @Override
@@ -1095,6 +1102,16 @@ public class ActionBarPopupWindow extends PopupWindow {
     public void dismiss(boolean animated) {
         setFocusable(false);
         dismissDim();
+        if (animated && animationEnabled && windowAnimatorSet == null
+                && tw.nekomimi.nekogram.glass.GlassPopupGooey.close(this, () -> {
+                    isClosingAnimated = false;
+                    dismiss(false);
+                })) {
+            // Liquid Glass UI: the opening played backwards, then gone
+            isClosingAnimated = true;
+            return;
+        }
+        tw.nekomimi.nekogram.glass.GlassPopupGooey.cancel(this);
         if (windowAnimatorSet != null) {
             if (animated && isClosingAnimated) {
                 return;
