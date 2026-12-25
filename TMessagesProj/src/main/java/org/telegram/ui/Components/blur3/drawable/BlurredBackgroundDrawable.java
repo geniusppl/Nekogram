@@ -1268,6 +1268,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private boolean lguiRestLowRes;
         private boolean lguiForceFull;
         private LguiBackdrop.AsyncShot lguiAsync;
+        /** smart-39: the 1 px per dp pictures get a reader of their own (no reader made again on each switch). */
+        private LguiBackdrop.AsyncShot lguiAsyncLow;
+        /** smart-39: a request still on its way (≤ this long): no second one, the next one when it is back. */
+        private static final long SHOT_IN_FLIGHT_MAX_NS = 1500_000_000L;
+
+        private boolean lguiShotInFlight() {
+            return lguiShotPending && lguiShotAskedAt != 0 && System.nanoTime() - lguiShotAskedAt < SHOT_IN_FLIGHT_MAX_NS;
+        }
         private int lguiShotToken;
         private int lguiShotW, lguiShotH;
         private float lguiShotScale = 1f, lguiShotTx, lguiShotTy;
@@ -1627,11 +1635,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             boolean lguiKeep = lguiPictured && !lguiLive && lguiRestBitmap != null
                 && b.width() == lguiRestW && b.height() == lguiRestH
                 && (!lguiWant || lguiTooSoon);
+            if (!lguiKeep && lguiPictured && !lguiLive && lguiRestBitmap != null
+                    && b.width() == lguiRestW && b.height() == lguiRestH && lguiShotInFlight()) {
+                // smart-39: a picture is on its way: the last one meanwhile, nothing recorded (lguiWant kept)
+                lguiKeep = true;
+            }
             if (lguiPictured && !lguiKeep && !lguiLive && lguiRestBitmap != null
                     && b.width() == lguiRestW && b.height() == lguiRestH
-                    && !(lguiShotPending && !lguiWant && now - lguiRestTakenAt < 500)) {
+                    && !lguiShotInFlight()) {
                 // smart-33: a heavy picture of a glass that has one of its size
-                final boolean syncOnly = Build.VERSION.SDK_INT < 29 || (lguiAsync != null && lguiAsync.isFailed());
+                final boolean syncOnly = Build.VERSION.SDK_INT < 29 || (lguiAsync != null && lguiAsync.isFailed()) || (lguiAsyncLow != null && lguiAsyncLow.isFailed());
                 if (syncOnly && lguiLowRes) {
                     // the synchronous fallback stalls the UI thread: none while scrolling, one when it rests
                     lguiKeep = true;
@@ -1713,16 +1726,23 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 final int snapH = Math.max(1, Math.min(renderNodeFill.getHeight(), (int) Math.ceil((b.height() - lguiFillTy) / lguiFillScale) + 1));
                 // smart-32: asked of a renderer of its own, the bar drawing its last picture until it is back
                 boolean asked = false;
-                final boolean inFlight = lguiShotPending && !lguiWant && now - lguiRestTakenAt < 500;
+                // smart-39: one request at a time, also while the page moves (a wanted one follows when it is back)
+                final boolean inFlight = lguiShotInFlight();
+                final boolean wantAfter = inFlight && lguiWant;
                 if (inFlight) {
                     // (asked already, nothing new since: wait for it, the live glass meanwhile)
                     asked = true;
                 } else if (Build.VERSION.SDK_INT >= 29) {
-                    if (lguiAsync == null) {
-                        lguiAsync = new LguiBackdrop.AsyncShot();
+                    if (lguiLowRes ? lguiAsyncLow == null : lguiAsync == null) {
+                        if (lguiLowRes) {
+                            lguiAsyncLow = new LguiBackdrop.AsyncShot();
+                        } else {
+                            lguiAsync = new LguiBackdrop.AsyncShot();
+                        }
                     }
-                    if (!lguiAsync.isFailed()) {
-                        asked = lguiAsync.request(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy, ++lguiShotToken, lguiShotCallback);
+                    final LguiBackdrop.AsyncShot shot = lguiLowRes ? lguiAsyncLow : lguiAsync;
+                    if (!shot.isFailed()) {
+                        asked = shot.request(renderNodeFill, snapW, snapH, lguiFillScale, lguiFillTx, lguiFillTy, ++lguiShotToken, lguiShotCallback);
                     }
                 }
                 if (inFlight) {
@@ -1759,7 +1779,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     lguiNeedFull = lguiLowRes;
                     lguiForceFull = false;
                 }
-                lguiWant = false;
+                lguiWant = wantAfter;
                 if (lguiLowRes) {
                     // the full picture once the page rests
                     postLguiFull(LguiBackdrop.MOTION_MS + 10);
@@ -1880,9 +1900,15 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             lguiShotToken++;
             lguiShotPending = false;
             lguiNeedFull = false;
-            if (lguiAsync != null && Build.VERSION.SDK_INT >= 29) {
-                lguiAsync.release();
-                lguiAsync = null;
+            if (Build.VERSION.SDK_INT >= 29) {
+                if (lguiAsync != null) {
+                    lguiAsync.release();
+                    lguiAsync = null;
+                }
+                if (lguiAsyncLow != null) {
+                    lguiAsyncLow.release();
+                    lguiAsyncLow = null;
+                }
             }
             lguiWant = true;
             invalidated = true;

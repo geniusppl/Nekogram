@@ -234,16 +234,41 @@ public final class LguiBackdrop {
         private static final int MAX_IMAGES = 5;
         private static final long RETIRE_MS = 250;
 
+        /*
+         * smart-39: smart-38 on device: barShot (request -> image) 1469 ms and frame max 1494 ms with
+         * GPU 2 ms per frame: the UI thread was waiting, not drawing. The images were acquired and
+         * closed on the MAIN looper, so a UI thread waiting on the RenderThread (next sync) left the
+         * reader's buffers held; the second renderer's dequeueBuffer then blocked the shared
+         * RenderThread until they came back (~1 s) and every main frame waited behind it. Also the
+         * reader was closed and made again each time the picture switched between 1 and 2 px/dp
+         * (an abandoned surface under a frame in flight). Now: images live on a thread of their own
+         * (acquired, wrapped, retired there; the bitmap is posted to the main thread), one reader
+         * per size (callers keep one AsyncShot per resolution) and one request in flight at a time.
+         */
+        private static android.os.HandlerThread imageThread;
+        private static android.os.Handler imageHandler;
+
+        private static synchronized android.os.Handler imageHandler() {
+            if (imageHandler == null) {
+                imageThread = new android.os.HandlerThread("nekoLguiShot");
+                imageThread.start();
+                imageHandler = new android.os.Handler(imageThread.getLooper());
+            }
+            return imageHandler;
+        }
+
         private android.graphics.HardwareRenderer renderer;
-        private android.media.ImageReader reader;
+        private volatile android.media.ImageReader reader;
         private final RenderNode root = new RenderNode("nekoLguiShot");
         private int w, h;
-        private boolean failed;
-        private int token;
-        private Callback callback;
+        private volatile boolean failed;
+        private volatile int token;
+        private volatile Callback callback;
+        // (image thread only)
         private android.media.Image current;
         private final ArrayList<android.media.Image> retiring = new ArrayList<>();
         private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        private final android.os.Handler images = imageHandler();
 
         public boolean isFailed() {
             return failed;
@@ -256,18 +281,23 @@ public final class LguiBackdrop {
                 renderer.setContentRoot(root);
             }
             if (reader == null || this.w != w || this.h != h) {
-                if (reader != null) {
-                    // (closing the reader frees its buffers: the bitmaps keep their own reference)
-                    closeImages();
-                    reader.close();
-                }
+                final android.media.ImageReader old = reader;
                 reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, MAX_IMAGES,
                     android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
                 final android.media.ImageReader r = reader;
-                reader.setOnImageAvailableListener(ir -> onImage(r), handler);
+                reader.setOnImageAvailableListener(ir -> onImage(r), images);
                 renderer.setSurface(reader.getSurface());
                 this.w = w;
                 this.h = h;
+                if (old != null) {
+                    // (closing the reader frees its buffers: the bitmaps keep their own reference)
+                    images.postDelayed(() -> {
+                        try {
+                            old.close();
+                        } catch (Throwable ignore) {
+                        }
+                    }, RETIRE_MS);
+                }
             }
         }
 
@@ -317,6 +347,10 @@ public final class LguiBackdrop {
             }
             android.media.Image image = null;
             try {
+                if (retiring.size() >= MAX_IMAGES - 2) {
+                    // (never let the held images starve the renderer's next dequeue)
+                    closeRetiring();
+                }
                 try {
                     image = r.acquireLatestImage();
                 } catch (IllegalStateException tooMany) {
@@ -340,16 +374,20 @@ public final class LguiBackdrop {
                 if (current != null) {
                     final android.media.Image old = current;
                     retiring.add(old);
-                    handler.postDelayed(() -> {
+                    images.postDelayed(() -> {
                         if (retiring.remove(old)) {
                             old.close();
                         }
                     }, RETIRE_MS);
                 }
                 current = image;
-                if (callback != null) {
-                    callback.onShot(bitmap, token);
-                }
+                final int t = token;
+                handler.post(() -> {
+                    final Callback cb = callback;
+                    if (cb != null) {
+                        cb.onShot(bitmap, t);
+                    }
+                });
             } catch (Throwable e) {
                 FileLog.e(e);
                 if (image != null && image != current) {
@@ -383,20 +421,28 @@ public final class LguiBackdrop {
         public void release() {
             callback = null;
             handler.removeCallbacksAndMessages(null);
+            final android.media.ImageReader r = reader;
             try {
-                closeImages();
-                if (reader != null) {
-                    reader.close();
-                }
                 if (renderer != null) {
                     renderer.destroy();
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
             }
+            images.post(() -> {
+                try {
+                    closeImages();
+                    if (r != null) {
+                        r.close();
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            });
             reader = null;
             renderer = null;
             w = h = 0;
         }
+
     }
 }
