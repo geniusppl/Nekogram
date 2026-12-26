@@ -47,6 +47,7 @@ public final class LguiRestGlass {
             if (source == null) {
                 source = AndroidUtilities.readRes(R.raw.neko_lgui_rest_glass);
             }
+            LguiDebug.shNew++;
             return new RuntimeShader(source);
         } catch (Throwable e) {
             broken = true;

@@ -906,6 +906,9 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
                 return true;
             }
             lguiLastUp = up;
+            if (Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
+                warmLguiLens(canvas, pillHeight, dark, pill);
+            }
             NekoGlass.drawLguiPill(canvas, jellyRect, r, pill, 1f);
             super.dispatchDraw(canvas);
             return true;
@@ -1017,6 +1020,27 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
             canvas.restore();
         }
         return true;
+    }
+
+    /** smart-42: the lens drawn once invisibly ~1 s after the bar shows, so the first tap does not compile its shader. */
+    @androidx.annotation.RequiresApi(api = 33)
+    private void warmLguiLens(Canvas canvas, float pillHeight, boolean dark, int pill) {
+        try {
+            final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
+            if (!canvas.isHardwareAccelerated() || !lens.wantsWarm(this)) {
+                return;
+            }
+            final Drawable backdrop = lensBackdrop != null ? lensBackdrop : getBackground();
+            if (backdrop == null) {
+                return;
+            }
+            final int w = getWidth(), h = getHeight();
+            final int out = lensBackdrop != null ? dp(24) : 0;
+            lens.warm(canvas, w, h, jellyRect, pillHeight, dark, backdrop, -out, -out, w + out, h + out,
+                pill, Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000, lguiLabelsPainter);
+            lens.invalidateLabels();
+        } catch (Throwable ignore) {
+        }
     }
 
     private final tw.nekomimi.nekogram.glass.LguiTabLens.LabelsPainter lguiLabelsPainter = c -> drawTabsMagnified(c, 1f);

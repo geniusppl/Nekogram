@@ -131,21 +131,83 @@ public final class LguiTabLens {
 
     /** Takes a new picture of the labels before the next draw (the lens rose, the selection changed). */
     public void invalidateLabels() {
-        labels = null;
+        labelsTaken = false;
         labelsShader = null;
         dropFrozen();
     }
 
+    private boolean labelsFailed;
+
+    /*
+     * smart-42: the labels are pictured into a software bitmap (kept and reused). smart-41 took
+     * them with Bitmap.createBitmap(Picture), which is a HARDWARE bitmap rendered by a second
+     * renderer on the app's one RenderThread: every tap / selection change froze the UI for seconds.
+     */
     private void takeLabels(int viewW, int viewH, LabelsPainter painter) {
-        final Picture picture = new Picture();
-        final Canvas c = picture.beginRecording(Math.max(1, viewW), Math.max(1, viewH));
-        try {
-            painter.paint(c);
-        } finally {
-            picture.endRecording();
+        if (kind == KIND_TABS || labelsFailed) {
+            // the tabs' lens paints its labels into the back; it has no front
+            labelsShader = null;
+            return;
         }
-        labels = Bitmap.createBitmap(picture);
-        labelsShader = new BitmapShader(labels, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        final int w = Math.max(1, viewW), h = Math.max(1, viewH);
+        try {
+            if (labels == null || labels.getWidth() != w || labels.getHeight() != h || !labels.isMutable()) {
+                labels = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                LguiDebug.shNew++;
+            } else {
+                labels.eraseColor(0);
+            }
+            final Canvas c = new Canvas(labels);
+            painter.paint(c);
+            labelsShader = new BitmapShader(labels, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        } catch (Throwable e) {
+            // e.g. a hardware bitmap among the icons: the lens goes without its magnified labels
+            labelsFailed = true;
+            labels = null;
+            labelsShader = null;
+            FileLog.e(e);
+        }
+        labelsTaken = true;
+    }
+
+    private boolean labelsTaken;
+    private long warmAt;
+    private boolean warmed;
+
+    /**
+     * smart-42: whether the lens' shader should be warmed now (once, ~1 s after the host first
+     * drew at rest): the first press then finds its pipeline compiled.
+     */
+    public boolean wantsWarm(android.view.View host) {
+        if (warmed || isFailed()) {
+            return false;
+        }
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (warmAt == 0) {
+            warmAt = now + 1000;
+            host.postInvalidateDelayed(1100);
+            return false;
+        }
+        return now >= warmAt;
+    }
+
+    /** Draws the lens once, invisible (alpha 0), clipped to one px: compiles its pipeline off the press. */
+    public void warm(Canvas canvas, int viewW, int viewH, RectF lensRect, float pillHeight, boolean dark,
+                     Drawable backdrop, int bl, int bt, int br, int bb, int pillColor, int surfaceColor, LabelsPainter painter) {
+        warmed = true;
+        if (lensRect.width() <= 1 || lensRect.height() <= 1) {
+            return;
+        }
+        canvas.save();
+        try {
+            final float x = lensRect.centerX(), y = lensRect.centerY();
+            canvas.clipRect(x, y, x + 1, y + 1);
+            draw(canvas, viewW, viewH, lensRect, pillHeight, 1f, 1f, dark, backdrop, bl, bt, br, bb, pillColor, surfaceColor, 0f, painter);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            canvas.restore();
+        }
     }
 
     private static float lerp(float a, float b, float t) {
@@ -185,7 +247,7 @@ public final class LguiTabLens {
             if (r - l <= 0 || b - t <= 0) {
                 return false;
             }
-            if (labels == null || labels.getWidth() != Math.max(1, viewW) || labels.getHeight() != Math.max(1, viewH)) {
+            if (!labelsTaken || labels != null && (labels.getWidth() != Math.max(1, viewW) || labels.getHeight() != Math.max(1, viewH))) {
                 takeLabels(viewW, viewH, painter);
             }
             final float density = Math.max(0.1f, AndroidUtilities.density);
@@ -204,8 +266,9 @@ public final class LguiTabLens {
             final int ct = useFrozen ? (frozen != null ? frozenT : t - dp(8)) : t;
             final int cr = useFrozen ? (frozen != null ? frozenR : viewW + padX) : r;
             final int cb = useFrozen ? (frozen != null ? frozenB : b + dp(8)) : b;
-            final int nodeW = Math.max(1, (int) Math.ceil((cr - cl) / ss));
-            final int nodeH = Math.max(1, (int) Math.ceil((cb - ct) / ss));
+            // smart-42: sizes rounded up to 16 px so the jelly's stretch does not reallocate the layers every frame
+            final int nodeW = (Math.max(1, (int) Math.ceil((cr - cl) / ss)) + 15) & ~15;
+            final int nodeH = (Math.max(1, (int) Math.ceil((cb - ct) / ss)) + 15) & ~15;
             final LguiGlass.Lens m = lens.reset();
             m.originX = 0;
             m.originY = 0;
@@ -287,11 +350,14 @@ public final class LguiTabLens {
             // the labels (front) in the lens' px: view px - the canvas' corner, / ss
             matrix.setTranslate(-cl, -ct);
             matrix.postScale(1f / ss, 1f / ss);
-            labelsShader.setLocalMatrix(matrix);
+            if (labelsShader != null) {
+                labelsShader.setLocalMatrix(matrix);
+            }
             atlas.record(node, nodeW, nodeH, 0, maxLod, m, back);
             LguiGlass.apply(shader, m);
             LguiGlass.setInputs(shader, null, tabs ? null : labelsShader, true);
             node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBack"));
+            LguiDebug.fxNew++;
             canvas.save();
             canvas.clipRect(l, t, r, b);
             canvas.translate(cl, ct);

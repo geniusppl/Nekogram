@@ -279,6 +279,7 @@ public class LiquidGlassEffect {
                 shader.setFloatUniform("center", centerX, centerY);
             }
             phaseEffect = RenderEffect.createRuntimeShaderEffect(shader, inputName());
+            tw.nekomimi.nekogram.glass.LguiDebug.fxNew++;
             effectPool[effectIndex] = phaseEffect;
             effectPoolCenterX[effectIndex] = centerX;
             effectPoolCenterY[effectIndex] = centerY;
@@ -347,5 +348,6 @@ public class LiquidGlassEffect {
         tw.nekomimi.nekogram.glass.LguiGlass.apply(shader, m);
         tw.nekomimi.nekogram.glass.LguiGlass.setInputs(shader, null, null, true);
         node.setRenderEffect(effect = RenderEffect.createRuntimeShaderEffect(shader, inputName()));
+        tw.nekomimi.nekogram.glass.LguiDebug.fxNew++;
     }
 }

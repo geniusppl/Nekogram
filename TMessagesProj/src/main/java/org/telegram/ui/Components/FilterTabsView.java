@@ -1862,6 +1862,8 @@ public class FilterTabsView extends FrameLayout {
                 final long lensT0 = System.nanoTime();
                 drawLguiLens(canvas, up);
                 tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_LENS, System.nanoTime() - lensT0);
+            } else if (jellyHasTarget && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
+                warmLguiLens(canvas);
             }
             lguiLastUp = up;
             return;
@@ -1870,6 +1872,25 @@ public class FilterTabsView extends FrameLayout {
             return;
         }
         drawFlClashLens(canvas);
+    }
+
+    /** smart-42: the lens drawn once invisibly ~1 s after the tabs show, so the first tap does not compile its shader. */
+    @androidx.annotation.RequiresApi(api = 33)
+    private void warmLguiLens(Canvas canvas) {
+        try {
+            final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
+            final Drawable backdrop = getBackground();
+            if (backdrop == null || !canvas.isHardwareAccelerated() || !lens.wantsWarm(this)) {
+                return;
+            }
+            final boolean dark = Theme.isCurrentThemeDark();
+            final int w = getWidth(), h = getHeight();
+            lens.warm(canvas, w, h, jellyRect, jellyTarget.height(), dark, backdrop, 0, 0, w, h,
+                NekoGlass.lguiPillColor(dark), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000,
+                lguiLabelsPainter);
+            lens.invalidateLabels();
+        } catch (Throwable ignore) {
+        }
     }
 
     @androidx.annotation.RequiresApi(api = 33)

@@ -54,18 +54,29 @@ public final class LguiGlass {
         return error;
     }
 
-    /** A new shader, or null when AGSL refuses it (then {@link #isAvailable()} turns false). */
+    private static RuntimeShader shared;
+
+    /**
+     * The shader, compiled once and shared (smart-42), or null when AGSL refuses it (then
+     * {@link #isAvailable()} turns false). Sharing is safe: every user sets all its uniforms and
+     * inputs and creates its RenderEffect (which copies them) at once, on the main thread.
+     */
     @Nullable
     public static RuntimeShader create() {
         if (broken) {
             return null;
+        }
+        if (shared != null) {
+            return shared;
         }
         try {
             if (source == null) {
                 source = AndroidUtilities.readRes(R.raw.neko_lgui_glass);
             }
             final RuntimeShader s = new RuntimeShader(source);
+            LguiDebug.shNew++;
             probed = true;
+            shared = s;
             return s;
         } catch (Throwable e) {
             broken = true;
