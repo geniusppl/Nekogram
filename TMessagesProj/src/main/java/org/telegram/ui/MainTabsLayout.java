@@ -29,6 +29,8 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.glass.GlassTabView;
+import org.telegram.ui.Components.liquidglass.PillMotion;
+import org.telegram.ui.Components.liquidglass.TabGlass;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -43,7 +45,18 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     public void getScrimOcclusions(Utilities.Callback<Path> shapes) {
-        if (getBackground() instanceof BlurredBackgroundDrawable) shapes.run(((BlurredBackgroundDrawable) getBackground()).getPath());
+        if (hasM1Glass()) {
+            final int inset = dp(DialogsActivity.MAIN_TABS_MARGIN - .334f);
+            final float radius = Math.min(getWidth(), getHeight()) / 2f - inset;
+            if (radius > 0) {
+                m1Occlusion.rewind();
+                m1Occlusion.addRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
+                        radius, radius, Path.Direction.CW);
+                shapes.run(m1Occlusion);
+            }
+        } else if (getBackground() instanceof BlurredBackgroundDrawable) {
+            shapes.run(((BlurredBackgroundDrawable) getBackground()).getPath());
+        }
     }
 
 
@@ -52,6 +65,71 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     public MainTabsLayout(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+    }
+
+    private TabGlass m1Glass;
+    private BlurredBackgroundDrawable m1LegacyBackground;
+    private final Path m1Occlusion = new Path();
+    private View m1From, m1To, m1PressTab;
+    private float m1Progress, m1TouchX;
+    private boolean m1Pressed, m1Paging;
+    private int m1Finger = -1;
+
+    public boolean hasM1Glass() { return m1Glass != null && m1Glass.active(); }
+
+    public void configureM1Glass(BlurredBackgroundDrawable legacy, TabGlass.Source source, Runnable modeChanged) {
+        m1LegacyBackground = legacy;
+        m1Glass = new TabGlass(this, true, source,
+                () -> Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), () -> {
+            final int left = getPaddingLeft(), top = getPaddingTop(), right = getPaddingRight(), bottom = getPaddingBottom();
+            setBackground(hasM1Glass() ? null : m1LegacyBackground);
+            setPadding(left, top, right, bottom);
+            updateM1ChildSelectors();
+            modeChanged.run();
+        });
+    }
+
+    public void refreshM1Glass() {
+        if (m1Glass == null) return;
+        m1Glass.refresh();
+        m1Glass.contentChanged();
+    }
+
+    public void invalidateM1Backdrop() {
+        if (m1Glass != null) m1Glass.contentChanged();
+    }
+
+    public void setM1PageProgress(View from, View to, float progress) {
+        m1From = from;
+        m1To = to;
+        m1Progress = progress;
+    }
+
+    public void setM1Paging(boolean paging) {
+        m1Paging = paging;
+        if (m1Glass != null) m1Glass.setBusy(m1Pressed || paging);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (m1Glass != null) m1Glass.attach();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        m1Pressed = m1Paging = false;
+        m1PressTab = null;
+        m1Finger = -1;
+        m1From = m1To = null;
+        if (m1Glass != null) m1Glass.detach();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (m1Glass != null) m1Glass.visibilityChanged();
     }
 
     private static final float[] PASS_TEXT_SIZES_DP = {12f, 12f, 10f};
@@ -243,12 +321,14 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         checkVisualWidth();
+        if (changed && m1Glass != null) m1Glass.dirty();
     }
 
     @Override
     protected void onItemsChanged() {
         super.onItemsChanged();
         checkVisualWidth();
+        if (hasM1Glass()) updateM1ChildSelectors();
     }
 
     private void checkVisualWidth() {
@@ -299,17 +379,16 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         if (drawCustomSelector) {
             selectorPaint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider), 0.09f));
         }
-        for (int a = 0, N = getChildCount(); a < N; a++) {
-            final View child = getChildAt(a);
-            if (child.getVisibility() != View.VISIBLE) {
-                continue;
-            }
-
-            if (child instanceof GlassTabView) {
-                ((GlassTabView) child).setSkipDrawSelector(skipDrawSelector);
-            }
-        }
+        updateM1ChildSelectors();
         invalidate();
+    }
+
+    private void updateM1ChildSelectors() {
+        final boolean skip = drawCustomSelector || hasM1Glass();
+        for (int a = 0, n = getChildCount(); a < n; a++) {
+            View child = getChildAt(a);
+            if (child instanceof GlassTabView) ((GlassTabView) child).setSkipDrawSelector(skip);
+        }
     }
 
 
@@ -320,7 +399,9 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
-        if (drawCustomSelector) {
+        if (hasM1Glass()) {
+            drawM1Glass(canvas);
+        } else if (drawCustomSelector) {
             final float x = animatedLongSelectedViewCenterX + animatedLongSelectedViewOffsetX;
             final float sWidth = getInterpolatedWidthByX(x, this);
             final float sHeight = getHeight() - getPaddingTop() - getPaddingBottom();
@@ -332,6 +413,68 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         }
 
         super.dispatchDraw(canvas);
+        if (hasM1Glass() && canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
+    }
+
+    private void drawM1Glass(Canvas canvas) {
+        final int inset = dp(DialogsActivity.MAIN_TABS_MARGIN - .334f);
+        final int color = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+        final int selection = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
+        m1Glass.track(canvas, inset, inset, getWidth() - inset, getHeight() - inset, color, .96f);
+        View selected = null;
+        for (int i = 0; i < getChildCount(); i++) {
+            final View tab = getChildAt(i);
+            if (visibleM1Tab(tab) && tab instanceof GlassTabView && ((GlassTabView) tab).isTabSelected()) {
+                selected = tab;
+                break;
+            }
+        }
+        final View from = visibleM1Tab(m1From) ? m1From : selected;
+        if (from == null || from.getWidth() <= 0) {
+            m1Glass.resetMotion();
+            return;
+        }
+        float center = m1Center(from), width = m1Width(from);
+        final boolean swiping = visibleM1Tab(m1To) && m1To != from;
+        if (swiping) {
+            center = lerp(center, m1Center(m1To), m1Progress);
+            width = lerp(width, m1Width(m1To), m1Progress);
+        }
+        if (isInLongPress && m1Pressed) {
+            final float clamped = clampXToChildrenCenters(m1TouchX, this);
+            center = PillMotion.rubberBand(m1TouchX, clamped, clamped, dp(16));
+            width = getInterpolatedWidthByX(clamped, this);
+        } else if (m1Pressed && !swiping && visibleM1Tab(m1PressTab)) {
+            center = m1Center(m1PressTab);
+            width = m1Width(m1PressTab);
+            center += PillMotion.rubberBand(m1TouchX - center, 0, 0, dp(7));
+        }
+        final float halfHeight = (getHeight() - getPaddingTop() - getPaddingBottom()) / 2f;
+        canvas.save();
+        canvas.clipRect(inset, inset, getWidth() - inset, getHeight() - inset);
+        m1Glass.pill(canvas, center, getPaddingTop() + halfHeight, width / 2f, halfHeight,
+                swiping || m1Pressed, m1Pressed, selection, .92f);
+        canvas.restore();
+    }
+
+    private boolean visibleM1Tab(View v) {
+        return v != null && v.getVisibility() == View.VISIBLE && isViewVisible(v) && v.getWidth() > 0;
+    }
+
+    private float m1Center(View v) {
+        for (int i = 0; i < getEntriesCount(); i++) {
+            final ListAnimator.Entry<Holder> e = getEntry(i);
+            if (e.item.view == v) return getPaddingLeft() + e.getRectF().centerX();
+        }
+        return v.getX() + v.getWidth() / 2f;
+    }
+
+    private float m1Width(View v) {
+        for (int i = 0; i < getEntriesCount(); i++) {
+            final ListAnimator.Entry<Holder> e = getEntry(i);
+            if (e.item.view == v) return e.getRectF().width();
+        }
+        return v.getWidth();
     }
 
 
@@ -616,6 +759,23 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (hasM1Glass()) {
+            final int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                m1PressTab = findChildUnder(this, ev.getX(), ev.getY());
+                m1Pressed = visibleM1Tab(m1PressTab);
+                m1Finger = m1Pressed ? ev.getPointerId(0) : -1;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_UP && ev.getPointerId(ev.getActionIndex()) == m1Finger) {
+                m1Pressed = false;
+                m1PressTab = null;
+                m1Finger = -1;
+            }
+            final int index = m1Finger >= 0 ? ev.findPointerIndex(m1Finger) : -1;
+            if (index >= 0) m1TouchX = ev.getX(index);
+            m1Glass.setBusy(m1Pressed || m1Paging);
+            invalidate();
+        }
         clickHelper.onTouchEvent(this, ev);
         return super.dispatchTouchEvent(ev);
     }
