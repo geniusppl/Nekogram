@@ -49,6 +49,7 @@ import org.telegram.ui.Components.ShareAlert;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
+import org.telegram.ui.Components.liquidglass.TabGlass;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stories.recorder.DualCameraView;
 import org.telegram.ui.bots.BotBiometry;
@@ -108,6 +109,10 @@ public class DebugSettingsActivity extends UniversalFragment {
     private static final int ID_ROUND_VIDEO_SETTINGS = 51;
     private static final int ID_AUDIO_RECORDER_SETTINGS = 52;
     private static final int ID_HEADER_SETTINGS = 53;
+    private static final int ID_M1_GLASS = 100;
+    private static final String[] M1_KEYS = {"bar", "folders", "hud", "motion", "dispersion", "freeze"};
+    private static final String[] M1_LABELS = {"Bottom bar", "Folder tabs", "HUD", "Motion", "Dispersion", "Freeze first backdrop"};
+    private static final boolean[] M1_DEFAULTS = {true, true, false, true, true, false};
 
     @Override
     public boolean onFragmentCreate() {
@@ -217,6 +222,14 @@ public class DebugSettingsActivity extends UniversalFragment {
         items.add(UItem.asCheck(ID_COMPACT_MODE, getString(R.string.CompactMode)).setChecked(SharedConfig.compactMode));
         items.add(UItem.asShadow(null));
 
+        if (Build.VERSION.SDK_INT >= 33) {
+            final SharedPreferences glass = getContext().getSharedPreferences(TabGlass.PREFS, Context.MODE_PRIVATE);
+            items.add(UItem.asHeader("M1 Tab Glass (restart to apply)"));
+            for (int i = 0; i < M1_KEYS.length; i++) {
+                items.add(UItem.asCheck(ID_M1_GLASS + i, M1_LABELS[i]).setChecked(glass.getBoolean(M1_KEYS[i], M1_DEFAULTS[i])));
+            }
+            items.add(UItem.asShadow(null));
+        }
         items.add(UItem.asHeader("Camera and media"));
         items.add(UItem.asCheck(ID_INAPP_CAMERA, getString(R.string.DebugMenuEnableCamera)).setChecked(SharedConfig.inappCamera));
         items.add(UItem.asCheck(ID_DUAL_CAMERA, getString(R.string.DebugMenuDualOn)).setChecked(DualCameraView.dualAvailableStatic(getContext())));
@@ -250,6 +263,14 @@ public class DebugSettingsActivity extends UniversalFragment {
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
+        final int glassIndex = item.id - ID_M1_GLASS;
+        if (glassIndex >= 0 && glassIndex < M1_KEYS.length) {
+            final SharedPreferences glass = getContext().getSharedPreferences(TabGlass.PREFS, Context.MODE_PRIVATE);
+            final String key = M1_KEYS[glassIndex];
+            glass.edit().putBoolean(key, !glass.getBoolean(key, M1_DEFAULTS[glassIndex])).apply();
+            listView.adapter.update(true);
+            return;
+        }
         switch (item.id) {
             case ID_IMPORT_CONTACTS:
                 getUserConfig().syncContacts = true;
