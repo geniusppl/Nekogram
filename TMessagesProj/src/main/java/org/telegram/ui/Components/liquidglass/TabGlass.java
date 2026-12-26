@@ -362,7 +362,6 @@ public final class TabGlass {
         s.setFloatUniform("dark", dark);
     }
 
-        if (bottom || !active || r <= l || b <= t || alpha <= 0) return;
 
     public void track(Canvas canvas, float l, float t, float r, float b, int color, float alpha) {
         if (bottom || !active || r <= l || b <= t || alpha <= 0) return;
