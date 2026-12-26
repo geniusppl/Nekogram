@@ -3255,9 +3255,13 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
                 continue;
             }
 
+            final boolean previous = ignoreClipChild;
             ignoreClipChild = true;
-            captureChild(canvas, child, drawingTime);
-            ignoreClipChild = false;
+            try {
+                captureChild(canvas, child, drawingTime);
+            } finally {
+                ignoreClipChild = previous;
+            }
         }
     }
 
