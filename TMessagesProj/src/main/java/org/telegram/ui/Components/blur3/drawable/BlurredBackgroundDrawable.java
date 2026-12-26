@@ -776,6 +776,32 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
     }
 
+    /**
+     * smart-47: what lies under this glass, drawn into a SOFTWARE canvas (source coordinates, the
+     * canvas already clipped to the region). When set (LGUI style), the glass never reads its source
+     * by reference: the backdrop is a small static bitmap taken at rest (≥400 ms quiet, ≤1 per 2 s),
+     * so its layer (material + mip chain) renders once per snapshot and is only composited during
+     * switches / swipes / presses / lens use. Returns false when nothing could be drawn.
+     */
+    public interface SoftBackdrop {
+        boolean draw(@NonNull Canvas canvas, @NonNull RectF region);
+    }
+
+    private SoftBackdrop softBackdrop;
+    /** smart-47: bar (true) or folder tabs (false) for the HUD cache counters. */
+    private boolean softIsBar;
+
+    public void setSoftBackdrop(@Nullable SoftBackdrop backdrop, boolean bar) {
+        if (softBackdrop != backdrop) {
+            softBackdrop = backdrop;
+            softIsBar = bar;
+            if (renderNodeImpl instanceof ImplRenderNode) {
+                ((ImplRenderNode) renderNodeImpl).softReset();
+            }
+            invalidateSelf();
+        }
+    }
+
     public void setBackdropHold(boolean hold) {
         if (backdropHold != hold) {
             backdropHold = hold;
@@ -1328,6 +1354,150 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
         }
 
+        /* ---- smart-47: cached glass over a software backdrop snapshot (see SoftBackdrop) ---- */
+        private static final long SOFT_QUIET_MS = 400, SOFT_GAP_MS = 2000, SOFT_BOOT_MS = 2000;
+        private Bitmap softBmp;
+        private Canvas softCanvas;
+        private final Paint softPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private boolean softPaintInit;
+        private boolean softFailed;
+        /** the props (bounds, radius, colours) changed: the material is recorded again over the snapshot */
+        private boolean softPropsDirty = true;
+        private boolean softRefresh;
+        private boolean softPosted;
+        private long softAt = -SOFT_GAP_MS, softContentAt;
+        private float softRegionW, softRegionH, softK = 1f;
+        private final RectF softRegion = new RectF();
+        private boolean softRegionSet;
+        private final RectF softTmp = new RectF();
+        private final Runnable softRun = new Runnable() {
+            @Override
+            public void run() {
+                softPosted = false;
+                if (!softOn()) {
+                    return;
+                }
+                final long now = android.os.SystemClock.uptimeMillis();
+                long wait = Math.max(softContentAt + SOFT_QUIET_MS - now, softAt + SOFT_GAP_MS - now);
+                wait = Math.max(wait, tw.nekomimi.nekogram.glass.LguiDebug.firstGlassAt + SOFT_BOOT_MS - now);
+                wait = Math.max(wait, LguiBackdrop.lastChangeAt() + SOFT_QUIET_MS - now);
+                if (backdropHold) {
+                    wait = Math.max(wait, SOFT_QUIET_MS);
+                }
+                if (!softRegionSet) {
+                    wait = Math.max(wait, 100);
+                }
+                if (wait > 0) {
+                    postSoft(wait);
+                    return;
+                }
+                if (takeSoft()) {
+                    softRefresh = true;
+                    invalidated = true;
+                    lguiWant = true;
+                    invalidateSelf();
+                }
+            }
+        };
+
+        void softReset() {
+            softPropsDirty = true;
+            softFailed = false;
+            invalidated = true;
+            postSoft(0);
+        }
+
+        private boolean softOn() {
+            if (softBackdrop == null || softFailed || Build.VERSION.SDK_INT < 33
+                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                return false;
+            }
+            return softIsBar ? tw.nekomimi.nekogram.glass.LguiDebug.barCheapOn() : tw.nekomimi.nekogram.glass.LguiDebug.tabCheapOn();
+        }
+
+        private void postSoft(long delay) {
+            if (softPosted) {
+                return;
+            }
+            softPosted = true;
+            org.telegram.messenger.AndroidUtilities.runOnUIThread(softRun, Math.max(0, delay));
+        }
+
+        /** a content change under the glass: one snapshot once quiet, nothing re-rendered meanwhile */
+        private void softContentChanged() {
+            softContentAt = android.os.SystemClock.uptimeMillis();
+            postSoft(SOFT_QUIET_MS);
+        }
+
+        /** Software snapshot of the region last recorded, at 1 px per dp (outside any draw pass). */
+        private boolean takeSoft() {
+            if (!softRegionSet || softRegion.isEmpty()) {
+                return false;
+            }
+            final float k = 1f / Math.max(1f, org.telegram.messenger.AndroidUtilities.density);
+            final int w = Math.max(1, (int) Math.ceil(softRegion.width() * k));
+            final int h = Math.max(1, (int) Math.ceil(softRegion.height() * k));
+            if (w > 4096 || h > 4096) {
+                return false;
+            }
+            try {
+                if (softBmp == null || softBmp.getWidth() != w || softBmp.getHeight() != h) {
+                    softBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    softCanvas = new Canvas(softBmp);
+                }
+                softBmp.eraseColor(0);
+                final int sc = softCanvas.save();
+                boolean ok;
+                try {
+                    softCanvas.scale(k, k);
+                    softCanvas.translate(-softRegion.left, -softRegion.top);
+                    softCanvas.clipRect(softRegion);
+                    softTmp.set(softRegion);
+                    ok = softBackdrop.draw(softCanvas, softTmp);
+                } finally {
+                    softCanvas.restoreToCount(sc);
+                }
+                if (!ok) {
+                    return false;
+                }
+                softBmp.prepareToDraw();
+            } catch (Throwable e) {
+                softFailed = true;
+                softBmp = null;
+                softCanvas = null;
+                org.telegram.messenger.FileLog.e("neko glass soft backdrop failed, live glass", e);
+                invalidated = true;
+                invalidateSelf();
+                return false;
+            }
+            softK = k;
+            softRegionW = softRegion.width();
+            softRegionH = softRegion.height();
+            softAt = android.os.SystemClock.uptimeMillis();
+            if (softIsBar) {
+                tw.nekomimi.nekogram.glass.LguiDebug.barCache++;
+            } else {
+                tw.nekomimi.nekogram.glass.LguiDebug.tabCache++;
+            }
+            return true;
+        }
+
+        /** Draws the snapshot so its region's top-left lands on (sL, sT) of the source, canvas in fill px. */
+        private void drawSoft(Canvas pc, float scale, float ox, float oy, float sL, float sT) {
+            if (!softPaintInit) {
+                softPaintInit = true;
+                final android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+                cm.setSaturation(3f);
+                softPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+            }
+            pc.save();
+            pc.scale(1f / scale, 1f / scale);
+            pc.translate(-ox, -oy);
+            softTmp.set(sL, sT, sL + softRegionW, sT + softRegionH);
+            pc.drawBitmap(softBmp, null, softTmp, softPaint);
+            pc.restore();
+        }
+
         private boolean isLguiBar() {
             return liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isLgui();
         }
@@ -1366,6 +1536,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void invalidate() {
+            if (softBmp != null && softOn() && renderNode.hasDisplayList() && !softPropsDirty) {
+                // smart-47: the backdrop changed: keep the cached glass, one snapshot once quiet
+                softContentChanged();
+                return;
+            }
             invalidated = true;
             lguiWant = true;
         }
@@ -1498,6 +1673,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 renderNode.setClipToOutline(clipToOutline && !boundProps.hasArrow());
                 invalidated = true;
                 lguiWant = true;
+                softPropsDirty = true;
             }
         }
 
@@ -1513,6 +1689,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             }
             invalidated = true;
             lguiWant = true;
+            softPropsDirty = true;
         }
 
         @Override
@@ -1522,6 +1699,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 // smart-46: a bottom-tab switch: the last strip is kept, taken again once when it ends
                 invalidated = true;
                 tw.nekomimi.nekogram.glass.LguiDebug.barFrozen++;
+                return;
+            }
+            final boolean soft = softOn();
+            if (soft && softBmp != null && !softPropsDirty && !softRefresh && renderNode.hasDisplayList()) {
+                // smart-47: a content re-record (pages moving, list changes, hold release): the cached
+                // glass stays as it is; the backdrop is taken again once quiet
+                invalidated = false;
+                softContentChanged();
                 return;
             }
             invalidated = false;
@@ -1544,6 +1729,24 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             final float sT = b.top + getSourceOffsetY();
             final float sR = b.right + getSourceOffsetX();
             final float sB = b.bottom + getSourceOffsetY();
+            if (soft) {
+                softRegion.set(sL, sT, sR, sB);
+                softRegionSet = true;
+                if (tw.nekomimi.nekogram.glass.LguiDebug.firstGlassAt == 0) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.firstGlassAt = android.os.SystemClock.uptimeMillis();
+                }
+                if (softBmp == null) {
+                    // no snapshot yet (first 2 s after start, or right after a reset): a flat tint, no live glass
+                    softPropsDirty = true;
+                    postSoft(0);
+                    Canvas fc = renderNode.beginRecording();
+                    fc.drawColor(tw.nekomimi.nekogram.glass.LguiDebug.flatColor(backgroundColor));
+                    renderNode.endRecording();
+                    return;
+                }
+                softPropsDirty = false;
+                softRefresh = false;
+            }
 
             // the lens works in the pixels of the source, on their grid, as a progressive blur does
             final int downsample = getLensDownsample();
@@ -1636,7 +1839,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 final long tl = System.nanoTime();
                 // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
                 liquidGlassEffect.recordLgui(pc -> {
-                    if (downsample <= 1 && drawRawRegionCheap(pc, lguiScale > 1f ? lguiScale : 1f, sL, sT, sR, sB)) {
+                    if (soft) {
+                        // smart-47: the static snapshot, never the live source
+                        if (lguiScale > 1f) {
+                            drawSoft(pc, lguiScale, sL, sT, sL, sT);
+                        } else if (downsample > 1) {
+                            drawSoft(pc, downsample, originX, originY, sL, sT);
+                        } else {
+                            drawSoft(pc, 1f, sL, sT, sL, sT);
+                        }
+                    } else if (downsample <= 1 && drawRawRegionCheap(pc, lguiScale > 1f ? lguiScale : 1f, sL, sT, sR, sB)) {
                         // smart-46: bottom bar over the raw strip under it (see drawRawRegionCheap)
                     } else if (lguiScale > 1f) {
                         pc.save();
@@ -1665,7 +1877,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 }
             } else {
             c = renderNodeFill.beginRecording();
-            if (downsample <= 1 && drawRawRegionCheap(c, 1f, sL, sT, sR, sB)) {
+            if (soft) {
+                // smart-47: the bar lens' backdrop = the same kind of static snapshot
+                if (downsample > 1) {
+                    drawSoft(c, downsample, originX, originY, sL, sT);
+                } else {
+                    drawSoft(c, 1f, sL, sT, sL, sT);
+                }
+            } else if (downsample <= 1 && drawRawRegionCheap(c, 1f, sL, sT, sR, sB)) {
                 // smart-46: the bar's lens backdrop over the raw strip
             } else if (downsample > 1) {
                 sourceBounds.set(sL, sT, sR, sB);
@@ -1907,6 +2126,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             lguiSoftPosted = false;
             lguiPropsSig = null;
             lguiColorSigSet = false;
+            org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(softRun);
+            softPosted = false;
+            softPropsDirty = true;
             lguiNeedFull = false;
             lguiWant = true;
             invalidated = true;

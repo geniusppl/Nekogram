@@ -449,6 +449,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
         tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
         tabsViewBackground.setRawRegionSampling(true);
+        tabsViewBackground.setSoftBackdrop(this::blur3_drawSoftBackdrop, true);
         tabsView.setBackground(tabsViewBackground);
         if (tabsView.hasJelly()) {
             // Neko Liquid Glass: the clear lens (FlClash) bends the bar's backdrop over the whole tabs view
@@ -457,6 +458,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             lensBackdrop.setRadius(0);
             lensBackdrop.setPadding(0);
             lensBackdrop.setRawRegionSampling(true);
+            lensBackdrop.setSoftBackdrop(this::blur3_drawSoftBackdrop, true);
             tabsView.setLensBackdrop(lensBackdrop);
             iBlur3FactoryGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
         }
@@ -1473,6 +1475,52 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         }
         return pass == 0 || any;
+    }
+
+    /*
+     * smart-47 (smart-46 HUD: every remaining stall = RenderThread issue ~2 s while the bar glass was
+     * drawn live): the bar glass and its lens backdrop read a SOFTWARE snapshot of the pages under the
+     * bar (taken at rest, ≤1 per 2 s), never the live sources: their layers render once per snapshot.
+     */
+    private final java.util.HashSet<Class<?>> blur3_softFailed = new java.util.HashSet<>();
+
+    private boolean blur3_drawSoftBackdrop(Canvas canvas, RectF region) {
+        if (fragmentView == null || contentView == null) {
+            return false;
+        }
+        canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
+            final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
+            if (fragment.fragmentView == null || fragment.fragmentView.getVisibility() != View.VISIBLE
+                || blur3_softFailed.contains(fragment.getClass())) {
+                continue;
+            }
+            if (!ViewPositionWatcher.computeRectInParent(fragment.fragmentView, contentView, rawPagePosition)) {
+                continue;
+            }
+            if (rawPagePosition.right <= region.left || rawPagePosition.left >= region.right
+                || rawPagePosition.bottom <= region.top || rawPagePosition.top >= region.bottom) {
+                continue;
+            }
+            rawPageRegion.set(region);
+            rawPageRegion.offset(-rawPagePosition.left, -rawPagePosition.top);
+            final int sc = canvas.save();
+            try {
+                canvas.translate(rawPagePosition.left, rawPagePosition.top);
+                canvas.clipRect(rawPageRegion);
+                if (fragment instanceof DialogsActivity) {
+                    ((DialogsActivity) fragment).nekoDrawSoftBackdrop(canvas, rawPageRegion);
+                } else {
+                    fragment.fragmentView.draw(canvas);
+                }
+            } catch (Throwable e) {
+                blur3_softFailed.add(fragment.getClass());
+                FileLog.e("neko soft backdrop: " + fragment.getClass().getSimpleName(), e);
+            } finally {
+                canvas.restoreToCount(sc);
+            }
+        }
+        return true;
     }
 
     private void blur3_setBarHeld(boolean held) {

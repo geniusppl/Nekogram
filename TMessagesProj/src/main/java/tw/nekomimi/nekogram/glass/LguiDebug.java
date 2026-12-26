@@ -245,6 +245,9 @@ public final class LguiDebug {
         return v <= 16 ? 's' : (v & (v - 1)) == 0 ? 'x' : 'a';
     }
     public static int barCheapRec, barFrozen; // smart-46: bar records over the raw strip / draws kept during a switch
+    public static int barCache, tabCache; // smart-47: cached glass re-renders (software backdrop snapshot + one shader pass)
+    /** smart-47: uptime of the first LGUI bar/tab record; live glass renders wait 2 s after it. */
+    public static long firstGlassAt;
     public static int tabCheapRec; // smart-44: tab track records over the raw strip capture
     public static int fxNew;       // smart-42: LGUI RenderEffects created
     public static int shader;      // LguiGlass.apply + LguiTabLens.draw (full LGUI shader set up / drawn)
@@ -564,11 +567,11 @@ public final class LguiDebug {
             lines[2] = "rest " + rest + " cardBake " + cardBake + " cardLive " + cardLive;
             lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft + " shNew " + shNew + " fx " + fxNew;
             final int gc = fmGpuCnt;
-            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)");
+            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)") + " barCache " + barCache + " tabCache " + tabCache;
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
             lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
-            shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = 0;
+            shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = barCache = tabCache = 0;
             resetTimes();
             final int before = extra.size();
             extra.clear();

@@ -5164,6 +5164,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             filterTabsViewBackground.setPadding(dp(6.666f));
             filterTabsView.setPadding(0, dp(7), 0, dp(7));
             filterTabsView.setBlurredBackground(filterTabsViewBackground);
+            // smart-47: the folder-tab glass reads a software snapshot of the list, taken at rest
+            filterTabsViewBackground.setSoftBackdrop(this::nekoDrawSoftBackdropFilled, false);
             filterTabsView.setOnUnreadOnlyBannerListeners(() -> {
                 getMessagesController().setFilterUnreadOnly(getUnreadOnlyBannerFilter(), false);
             }, () -> {
@@ -14261,6 +14263,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, hasBottomBlur ? 2 : 1);
         }
         scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+    }
+
+    /**
+     * smart-47: the chat list (as the glass source captures it) into a SOFTWARE canvas, in this
+     * fragment's view coordinates (canvas clipped to region). See BlurredBackgroundDrawable.SoftBackdrop.
+     */
+    public boolean nekoDrawSoftBackdrop(Canvas canvas, RectF region) {
+        if (iBlur3Capture == null || fragmentView == null) {
+            return false;
+        }
+        iBlur3Capture.capture(canvas, region);
+        return true;
+    }
+
+    private boolean nekoDrawSoftBackdropFilled(Canvas canvas, RectF region) {
+        canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        return nekoDrawSoftBackdrop(canvas, region);
     }
 
     private int calculateListViewPaddingBottom() {
