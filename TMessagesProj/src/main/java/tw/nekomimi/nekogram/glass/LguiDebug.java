@@ -42,8 +42,12 @@ public final class LguiDebug {
     public static final String KEY_TAB_CHEAP = "nekoDbgLguiTabCheap";
     /** smart-46: the bottom bar reads only the strip under it (raw, small) and keeps it during a tab switch. */
     public static final String KEY_BAR_CHEAP = "nekoDbgLguiBarCheap";
+    /** smart-48 diag: the bottom bar's press lens (off = flat pill, bar glass untouched). */
+    public static final String KEY_BAR_LENS = "nekoDbgLguiBarLens";
+    /** smart-48 diag: the folder tabs' press lens (off = flat pill, track glass untouched). */
+    public static final String KEY_TABS_LENS = "nekoDbgLguiTabsLens";
 
-    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true, tabCheap = true, barCheap = true;
+    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true, tabCheap = true, barCheap = true, barLens = true, tabsLens = true;
     private static boolean loaded;
 
     private static SharedPreferences prefs() {
@@ -65,6 +69,8 @@ public final class LguiDebug {
             menuFlow = p.getBoolean(KEY_MENU_FLOW, true);
             tabCheap = p.getBoolean(KEY_TAB_CHEAP, true);
             barCheap = p.getBoolean(KEY_BAR_CHEAP, true);
+            barLens = p.getBoolean(KEY_BAR_LENS, true);
+            tabsLens = p.getBoolean(KEY_TABS_LENS, true);
         } catch (Throwable ignore) {
         }
     }
@@ -157,6 +163,8 @@ public final class LguiDebug {
             case KEY_MENU_FLOW: return menuFlow;
             case KEY_TAB_CHEAP: return tabCheap;
             case KEY_BAR_CHEAP: return barCheap;
+            case KEY_BAR_LENS: return barLens;
+            case KEY_TABS_LENS: return tabsLens;
             default: return hud;
         }
     }
@@ -172,6 +180,8 @@ public final class LguiDebug {
             case KEY_MENU_FLOW: menuFlow = v; break;
             case KEY_TAB_CHEAP: tabCheap = v; break;
             case KEY_BAR_CHEAP: barCheap = v; break;
+            case KEY_BAR_LENS: barLens = v; break;
+            case KEY_TABS_LENS: tabsLens = v; break;
             default: hud = v; break;
         }
         try {
@@ -195,6 +205,18 @@ public final class LguiDebug {
     public static boolean flatTabs() {
         load();
         return !tabs && lgui();
+    }
+
+    /** smart-48 diag: bottom bar lens switched off. */
+    public static boolean noBarLens() {
+        load();
+        return !barLens && lgui();
+    }
+
+    /** smart-48 diag: folder tabs lens switched off. */
+    public static boolean noTabsLens() {
+        load();
+        return !tabsLens && lgui();
     }
 
     /** No chat card shadow at all (baked or live). */
@@ -245,6 +267,8 @@ public final class LguiDebug {
         return v <= 16 ? 's' : (v & (v - 1)) == 0 ? 'x' : 'a';
     }
     public static int barCheapRec, barFrozen; // smart-46: bar records over the raw strip / draws kept during a switch
+    /** smart-48 diag: a software backdrop snapshot threw (that glass fell back to live); logged once. */
+    public static volatile boolean softFailBar, softFailTabs, softFailLogged;
     public static int barCache, tabCache; // smart-47: cached glass re-renders (software backdrop snapshot + one shader pass)
     /** smart-47: uptime of the first LGUI bar/tab record; live glass renders wait 2 s after it. */
     public static long firstGlassAt;
@@ -263,7 +287,7 @@ public final class LguiDebug {
 
     // ---- smart-38: per-component timings (ms avg/max over the last second) ----
     public static final int T_TAB_REC = 0, T_TAB_SHOT = 1, T_TAB_DRAW = 2, T_LENS = 3,
-        T_BAR_REC = 4, T_BAR_SHOT = 5, T_BAR_DRAW = 6, T_TABS_VIEW = 7, T_COUNT = 8;
+        T_BAR_REC = 4, T_BAR_SHOT = 5, T_BAR_DRAW = 6, T_TABS_VIEW = 7, T_LENS_BAR = 8, T_COUNT = 9;
     private static final long[] tSum = new long[T_COUNT], tMax = new long[T_COUNT];
     private static final int[] tCnt = new int[T_COUNT];
     /** Frame metrics of the last second (ms): total max, gpu avg/max (API 31+). */
@@ -308,7 +332,7 @@ public final class LguiDebug {
     // ---- smart-43: stall sampler (main-thread watchdog), only while the HUD is shown ----
     /** Bits of T_* slots that ran since the last main-thread heartbeat. */
     public static volatile int drawMask;
-    private static final String[] SLOT_NAMES = {"tabRec", "tabLive", "tabDraw", "lens", "barRec", "barLive", "barDraw", "tabsView"};
+    private static final String[] SLOT_NAMES = {"tabRec", "tabLive", "tabDraw", "lens", "barRec", "barLive", "barDraw", "tabsView", "lensBar"};
     private static final Object stallLock = new Object();
     private static final java.util.ArrayList<String[]> stalls = new java.util.ArrayList<>(); // {sig, text}
     private static volatile String worstFrame = "";
@@ -567,10 +591,10 @@ public final class LguiDebug {
             lines[2] = "rest " + rest + " cardBake " + cardBake + " cardLive " + cardLive;
             lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft + " shNew " + shNew + " fx " + fxNew;
             final int gc = fmGpuCnt;
-            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)") + " barCache " + barCache + " tabCache " + tabCache;
+            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)") + " barCache " + barCache + " tabCache " + tabCache + (softFailBar || softFailTabs ? " softFail " + (softFailBar ? "bar" : "") + (softFailBar && softFailTabs ? "/" : "") + (softFailTabs ? "tabs" : "") : "");
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
-            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
+            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0);
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = barCache = tabCache = 0;
             resetTimes();
             final int before = extra.size();

@@ -1391,7 +1391,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     postSoft(wait);
                     return;
                 }
-                if (takeSoft()) {
+                boolean took;
+                android.os.Trace.beginSection("neko.glass.soft");
+                try {
+                    took = takeSoft();
+                } finally {
+                    android.os.Trace.endSection();
+                }
+                if (took) {
                     softRefresh = true;
                     invalidated = true;
                     lguiWant = true;
@@ -1465,7 +1472,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 softFailed = true;
                 softBmp = null;
                 softCanvas = null;
-                org.telegram.messenger.FileLog.e("neko glass soft backdrop failed, live glass", e);
+                if (softIsBar) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.softFailBar = true;
+                } else {
+                    tw.nekomimi.nekogram.glass.LguiDebug.softFailTabs = true;
+                }
+                if (!tw.nekomimi.nekogram.glass.LguiDebug.softFailLogged) {
+                    tw.nekomimi.nekogram.glass.LguiDebug.softFailLogged = true;
+                    org.telegram.messenger.FileLog.e("neko glass soft backdrop failed, live glass (" + (softIsBar ? "bar" : "tabs") + ")", e);
+                    android.util.Log.e("NekoGlass", "neko glass soft backdrop failed (" + (softIsBar ? "bar" : "tabs") + ")", e);
+                }
                 invalidated = true;
                 invalidateSelf();
                 return false;
@@ -1694,6 +1710,15 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void record() {
+            android.os.Trace.beginSection("neko.glass.record");
+            try {
+                recordBody();
+            } finally {
+                android.os.Trace.endSection();
+            }
+        }
+
+        private void recordBody() {
             if (backdropHold && lastRecordCheap && renderNode.hasDisplayList()
                 && boundProps.boundsWithPadding.width() == lguiLastW && boundProps.boundsWithPadding.height() == lguiLastH) {
                 // smart-46: a bottom-tab switch: the last strip is kept, taken again once when it ends

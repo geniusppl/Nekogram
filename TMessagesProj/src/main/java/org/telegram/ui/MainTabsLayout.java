@@ -901,7 +901,19 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
             final boolean dark = Theme.isCurrentThemeDark();
             final int pill = NekoGlass.lguiPillColor(dark);
             final float up = jelly.getClear();
-            if (up >= 0.002f && Build.VERSION.SDK_INT >= 33 && lguiLens != null && drawLguiLens(canvas, pillHeight, up, lift, dark, pill)) {
+            boolean lensDrawn = false;
+            if (up >= 0.002f && Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
+                // smart-48 diag: bar lens timing (HUD lensBar) + trace section
+                final long lensT0 = System.nanoTime();
+                android.os.Trace.beginSection("neko.lens.bar");
+                try {
+                    lensDrawn = drawLguiLens(canvas, pillHeight, up, lift, dark, pill);
+                } finally {
+                    android.os.Trace.endSection();
+                    tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_LENS_BAR, System.nanoTime() - lensT0);
+                }
+            }
+            if (lensDrawn) {
                 lguiLastUp = up;
                 return true;
             }

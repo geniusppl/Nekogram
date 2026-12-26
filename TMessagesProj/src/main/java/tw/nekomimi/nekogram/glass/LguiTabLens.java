@@ -120,8 +120,8 @@ public final class LguiTabLens {
     }
 
     public boolean isFailed() {
-        // smart-34 debug: the lens off with its bar's glass (the callers draw the flat pill)
-        return failed || (kind == KIND_TABS ? LguiDebug.flatTabs() : LguiDebug.flatBar());
+        // smart-48 diag: own switches per kind (「调试：底栏放大镜」/「调试：标签放大镜」), independent of the glass switches; callers draw the flat pill
+        return failed || (kind == KIND_TABS ? LguiDebug.noTabsLens() : LguiDebug.noBarLens());
     }
 
     @Nullable

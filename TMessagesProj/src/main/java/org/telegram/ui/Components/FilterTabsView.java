@@ -1860,7 +1860,12 @@ public class FilterTabsView extends FrameLayout {
             final float up = jelly.getClear();
             if (jellyHasTarget && up >= 0.002f && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
                 final long lensT0 = System.nanoTime();
-                drawLguiLens(canvas, up);
+                android.os.Trace.beginSection("neko.lens.tabs");
+                try {
+                    drawLguiLens(canvas, up);
+                } finally {
+                    android.os.Trace.endSection();
+                }
                 tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_LENS, System.nanoTime() - lensT0);
             } else if (jellyHasTarget && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
                 warmLguiLens(canvas);
