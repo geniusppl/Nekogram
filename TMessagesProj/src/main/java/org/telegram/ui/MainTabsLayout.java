@@ -7,6 +7,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
@@ -84,6 +86,10 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     private float m1Progress, m1TouchX;
     private boolean m1Pressed, m1Paging;
     private int m1Finger = -1;
+    private float m2DownX, m2DownY, m2TouchY;
+    private boolean m2Started, m2Dragging;
+    private final Paint m2Ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TabGlass.Foreground m2Foreground = this::captureM2Foreground;
 
     public boolean hasM1Glass() { return m1Glass != null && m1Glass.active(); }
 
@@ -128,7 +134,7 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     protected void onDetachedFromWindow() {
-        m1Pressed = m1Paging = false;
+        m1Pressed = m1Paging = m2Started = m2Dragging = false;
         m1PressTab = null;
         m1Finger = -1;
         m1From = m1To = null;
@@ -331,7 +337,10 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         checkVisualWidth();
-        if (changed && m1Glass != null) m1Glass.dirty();
+        if (changed && m1Glass != null) {
+            m1Glass.dirty();
+            m1Glass.invalidateBarForeground();
+        }
     }
 
     @Override
@@ -397,7 +406,11 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         final boolean skip = drawCustomSelector || hasM1Glass();
         for (int a = 0, n = getChildCount(); a < n; a++) {
             View child = getChildAt(a);
-            if (child instanceof GlassTabView) ((GlassTabView) child).setSkipDrawSelector(skip);
+            if (child instanceof GlassTabView) {
+                GlassTabView tab = (GlassTabView) child;
+                tab.setSkipDrawSelector(skip);
+                if (!hasM1Glass()) tab.setM2Neutral(false);
+            }
         }
     }
 
@@ -410,7 +423,9 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         if (hasM1Glass()) {
-            drawM1Glass(canvas);
+            drawM2Bar(canvas);
+            if (canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
+            return;
         } else if (drawCustomSelector) {
             final float x = animatedLongSelectedViewCenterX + animatedLongSelectedViewOffsetX;
             final float sWidth = getInterpolatedWidthByX(x, this);
@@ -426,45 +441,88 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         if (hasM1Glass() && canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
     }
 
-    private void drawM1Glass(Canvas canvas) {
+    private void drawM2Bar(Canvas canvas) {
         final int inset = dp(DialogsActivity.MAIN_TABS_MARGIN - .334f);
+        final float right = getWidth() - inset, bottom = getHeight() - inset;
+        if (right <= inset || bottom <= inset) { super.dispatchDraw(canvas); return; }
         final int color = Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
-        final int selection = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
-        m1Glass.track(canvas, inset, inset, getWidth() - inset, getHeight() - inset, color, .96f);
-        View selected = null;
-        for (int i = 0; i < getChildCount(); i++) {
-            final View tab = getChildAt(i);
-            if (visibleM1Tab(tab) && tab instanceof GlassTabView && ((GlassTabView) tab).isTabSelected()) {
-                selected = tab;
-                break;
+        final boolean demo = m1Glass.demoBarMotion();
+        View selected = findSelectedTab();
+        final View from = visibleM1Tab(m1From) ? m1From : selected;
+        final boolean hasPill = visibleM1Tab(from);
+        final boolean swiping = hasPill && visibleM1Tab(m1To) && m1To != from;
+        final float selectedCenter = hasPill ? m1Center(from) : getWidth()/2f;
+        final float selectedWidth = hasPill ? m1Width(from) : bottom-inset;
+        float center = swiping ? lerp(selectedCenter, m1Center(m1To), m1Progress) : selectedCenter;
+        float width = swiping ? lerp(selectedWidth, m1Width(m1To), m1Progress) : selectedWidth;
+        boolean follow = swiping;
+        if (m1Pressed && visibleM1Tab(m1PressTab)) {
+            if (demo) {
+                final View over = m2Dragging ? m2TabAt(m1TouchX) : m1PressTab;
+                final float extra = dp(8); // PILL_OVER twice, as in the demo
+                width = m1Width(over);
+                final float half = (width+extra)/2;
+                center = m1Center(m1PressTab) + (m2Dragging ? m1TouchX-m2DownX : 0);
+                center = Math.max(inset+half, Math.min(right-half, center));
+                follow = m2Dragging;
+            } else if (isInLongPress) {
+                final float clamped = clampXToChildrenCenters(m1TouchX, this);
+                center = PillMotion.rubberBand(m1TouchX, clamped, clamped, dp(16));
+                width = getInterpolatedWidthByX(clamped, this);
+                follow = true;
+            } else if (!swiping) {
+                center = m1Center(m1PressTab);
+                width = m1Width(m1PressTab);
+                center += PillMotion.rubberBand(m1TouchX-center, 0, 0, dp(7));
+                follow = true;
             }
         }
-        final View from = visibleM1Tab(m1From) ? m1From : selected;
-        if (from == null || from.getWidth() <= 0) {
-            m1Glass.resetMotion();
-            return;
+        float extra = demo ? dp(8) : 0;
+        m1Glass.stepBar(selectedCenter, selectedWidth+extra, center, width+extra, inset, inset, right, bottom,
+                demo ? bottom-inset-dp(8) : getHeight()-getPaddingTop()-getPaddingBottom(), follow, m1Pressed && hasPill, m2Started && hasPill,
+                m2DownX, m2DownY, m1TouchX, m2TouchY);
+        m2Started = false;
+        final boolean front = hasPill && m1Glass.prepareBarForeground(canvas, m2Foreground);
+        final boolean neutral = m1Glass.barCoversForeground(front);
+        for (int i = 0; i < getChildCount(); i++) {
+            if (getChildAt(i) instanceof GlassTabView) ((GlassTabView) getChildAt(i)).setM2Neutral(neutral);
         }
-        float center = m1Center(from), width = m1Width(from);
-        final boolean swiping = visibleM1Tab(m1To) && m1To != from;
-        if (swiping) {
-            center = lerp(center, m1Center(m1To), m1Progress);
-            width = lerp(width, m1Width(m1To), m1Progress);
+        final int save = canvas.save();
+        m1Glass.transformBar(canvas);
+        m1Glass.drawBarBase(canvas, color, hasPill, front);
+        super.dispatchDraw(canvas);
+        if (hasPill) m1Glass.drawBarLens(canvas, color, front);
+        canvas.restoreToCount(save);
+    }
+
+    private void captureM2Foreground(Canvas canvas) {
+        m2Ink.setColorFilter(new PorterDuffColorFilter(
+                Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (!(child instanceof GlassTabView) || !visibleM1Tab(child)) continue;
+            final int save = canvas.save();
+            canvas.translate(child.getX(), child.getY());
+            ((GlassTabView) child).drawM2Foreground(canvas, m2Ink);
+            canvas.restoreToCount(save);
         }
-        if (isInLongPress && m1Pressed) {
-            final float clamped = clampXToChildrenCenters(m1TouchX, this);
-            center = PillMotion.rubberBand(m1TouchX, clamped, clamped, dp(16));
-            width = getInterpolatedWidthByX(clamped, this);
-        } else if (m1Pressed && !swiping && visibleM1Tab(m1PressTab)) {
-            center = m1Center(m1PressTab);
-            width = m1Width(m1PressTab);
-            center += PillMotion.rubberBand(m1TouchX - center, 0, 0, dp(7));
+    }
+
+    private View m2TabAt(float x) {
+        View selected = findSelectedTab();
+        final float over = dp(4);
+        if (visibleM1Tab(selected) && selected.isEnabled() && selected.isClickable()
+                && Math.abs(x-m1Center(selected)) < m1Width(selected)/2+over) return selected;
+        View best = m1PressTab;
+        float distance = Float.MAX_VALUE;
+        for (int i = 0; i < getChildCount(); i++) {
+            View tab = getChildAt(i);
+            if (!visibleM1Tab(tab) || !tab.isEnabled() || !tab.isClickable()) continue;
+            float d = Math.abs(x-m1Center(tab));
+            if (d < m1Width(tab)/2+over) return tab;
+            if (d < distance) { distance = d; best = tab; }
         }
-        final float halfHeight = (getHeight() - getPaddingTop() - getPaddingBottom()) / 2f;
-        canvas.save();
-        canvas.clipRect(inset, inset, getWidth() - inset, getHeight() - inset);
-        m1Glass.pill(canvas, center, getPaddingTop() + halfHeight, width / 2f, halfHeight,
-                swiping || m1Pressed, m1Pressed, selection, .92f);
-        canvas.restore();
+        return best;
     }
 
     private boolean visibleM1Tab(View v) {
@@ -598,7 +656,7 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
     }
 
     private final BoolAnimator animatorIsScaled = new BoolAnimator(0, (a, factor, c, g) -> {
-        if (hasJelly()) {
+        if (hasJelly() || hasM1Glass() && m1Glass.demoBarMotion()) {
             return;
         }
         setScaleX(lerp(1, 1.019f, factor));
@@ -778,27 +836,60 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (hasM1Glass()) {
-            final int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                m1PressTab = findChildUnder(this, ev.getX(), ev.getY());
-                m1Pressed = visibleM1Tab(m1PressTab);
-                m1Finger = m1Pressed ? ev.getPointerId(0) : -1;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
-                    || action == MotionEvent.ACTION_POINTER_UP && ev.getPointerId(ev.getActionIndex()) == m1Finger) {
-                m1Pressed = false;
-                m1PressTab = null;
-                m1Finger = -1;
-            }
-            final int index = m1Finger >= 0 ? ev.findPointerIndex(m1Finger) : -1;
-            if (index >= 0) m1TouchX = ev.getX(index);
-            m1Glass.setBusy(m1Pressed || m1Paging);
-            invalidate();
-        }
+        if (hasM1Glass() && handleM2Touch(ev)) return true;
         clickHelper.onTouchEvent(this, ev);
         return super.dispatchTouchEvent(ev);
     }
 
+
+    private boolean handleM2Touch(MotionEvent ev) {
+        final int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            m1PressTab = findChildUnder(this, ev.getX(), ev.getY());
+            m1Pressed = visibleM1Tab(m1PressTab) && m1PressTab.isEnabled();
+            m1Finger = m1Pressed ? ev.getPointerId(0) : -1;
+            m2DownX = m1TouchX = ev.getX();
+            m2DownY = m2TouchY = ev.getY();
+            m2Started = m1Pressed;
+            m2Dragging = false;
+        }
+        final int index = m1Finger >= 0 ? ev.findPointerIndex(m1Finger) : -1;
+        if (index >= 0) {
+            m1TouchX = ev.getX(index);
+            m2TouchY = ev.getY(index);
+        }
+        if (action == MotionEvent.ACTION_MOVE && index >= 0 && m1Glass.demoBarMotion() && !m2Dragging
+                && !isInLongPress && (!m1PressTab.isLongClickable()
+                || ev.getEventTime()-ev.getDownTime() < ViewConfiguration.getLongPressTimeout())) {
+            final float dx = Math.abs(m1TouchX-m2DownX);
+            if (dx >= ViewConfiguration.get(getContext()).getScaledTouchSlop() && dx > Math.abs(m2TouchY-m2DownY)) {
+                m2Dragging = true;
+                final MotionEvent cancel = MotionEvent.obtain(ev);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                clickHelper.onTouchEvent(this, cancel);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+            }
+        }
+        boolean handled = m2Dragging;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                || action == MotionEvent.ACTION_POINTER_UP && ev.getPointerId(ev.getActionIndex()) == m1Finger) {
+            // On Android leave single taps and long presses to the child. Only a slop-qualified
+            // drag is ours; it commits once and still uses the tab/pager's existing click checks.
+            final View target = m2Dragging && m1Finger >= 0 && action != MotionEvent.ACTION_CANCEL ? m2TabAt(m1TouchX) : null;
+            m1Pressed = false;
+            m1PressTab = null;
+            m1Finger = -1;
+            // After the tracked finger lifts in a multi-touch drag, swallow the remainder
+            // of that stream too; the child has already seen ACTION_CANCEL.
+            m2Dragging = handled && action == MotionEvent.ACTION_POINTER_UP;
+            if (target != null && target != findSelectedTab()) target.performClick();
+        }
+        m1Glass.setBusy(m1Pressed || m1Paging);
+        invalidate();
+        return handled;
+    }
 
     private static float clampXToChildrenCenters(float x, ViewGroup parent) {
         if (parent == null || parent.getChildCount() == 0) {
