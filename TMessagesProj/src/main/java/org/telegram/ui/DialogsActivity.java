@@ -5164,8 +5164,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             filterTabsViewBackground.setPadding(dp(6.666f));
             filterTabsView.setPadding(0, dp(7), 0, dp(7));
             filterTabsView.setBlurredBackground(filterTabsViewBackground);
-            // smart-47: the folder-tab glass reads a software snapshot of the list, taken at rest
-            filterTabsViewBackground.setSoftBackdrop(this::nekoDrawSoftBackdropFilled, false);
+            if (initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect) {
+                filterTabsView.configureM1Glass(this::getM1GlassContent);
+            }
             filterTabsView.setOnUnreadOnlyBannerListeners(() -> {
                 getMessagesController().setFilterUnreadOnly(getUnreadOnlyBannerFilter(), false);
             }, () -> {
@@ -14222,7 +14223,23 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         iBlur3Positions.add(iBlur3PositionMainTabs);
     }
 
+    /** Only the current page's list, not the fragment root or any tab chrome. */
+    View getM1GlassContent() {
+        return viewPages == null || viewPages.length == 0 || viewPages[0] == null ? null : viewPages[0].listView;
+    }
+
+    private boolean m1HadBottomGlass, m1HadFolderGlass;
+
     private void invalidateBlurCaptures(int flags) {
+        final boolean m1Bottom = mainTabsActivityController != null && mainTabsActivityController.hasM1Glass();
+        final boolean m1Folder = filterTabsView != null && filterTabsView.hasM1Glass();
+        if (m1Bottom) mainTabsActivityController.invalidateM1Backdrop();
+        if (m1Folder) filterTabsView.invalidateM1Backdrop();
+        if (m1Bottom != m1HadBottomGlass || m1Folder != m1HadFolderGlass) {
+            m1HadBottomGlass = m1Bottom;
+            m1HadFolderGlass = m1Folder;
+            flags |= GlassEngine.FLAG_INVALIDATED_POSITIONS;
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
             return;
         }
@@ -14246,12 +14263,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             iBlur3PositionActionBar.set(0, -additionalList, fragmentView.getMeasuredWidth(), lerp(actionBarHeight, actionBarHeightSearch, animatorSearchVisible.getFloatValue()) + additionalList );
 
             boolean hasBottomBlur = false;
-            if (hasMainTabs && !NekoConfig.hideBottomNavigationBar) {
+            if (hasMainTabs && !NekoConfig.hideBottomNavigationBar && !m1Bottom) {
                 iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
                 iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
 
                 hasBottomBlur = true;
-            } else if (commentView != null && chatInputViewsContainer != null || filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && bottomFilterTabs()) {
+            } else if (commentView != null && chatInputViewsContainer != null || filterTabsView != null && filterTabsView.getVisibility() == View.VISIBLE && bottomFilterTabs() && !m1Folder) {
                 iBlur3PositionMainTabs.set(0,
                     fragmentView.getMeasuredHeight() - calculateListViewPaddingBottom(),
                     fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
