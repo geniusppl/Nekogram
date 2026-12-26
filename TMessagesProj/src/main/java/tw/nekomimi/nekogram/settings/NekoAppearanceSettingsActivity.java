@@ -56,6 +56,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int dbgBarCheapRow = rowId++;
     private final int dbgBarLensRow = rowId++;
     private final int dbgTabsLensRow = rowId++;
+    private final int dbgM2LegacyMotionRow = rowId++;
 
     private GlassPreviewCell glassPreview;
 
@@ -113,6 +114,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 items.add(UItem.asCheck(dbgBarCheapRow, "调试：底栏玻璃轻量取样").slug("nekoDbgLguiBarCheap").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR_CHEAP)));
                 items.add(UItem.asCheck(dbgBarLensRow, "调试：底栏放大镜").slug("nekoDbgLguiBarLens").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR_LENS)));
                 items.add(UItem.asCheck(dbgTabsLensRow, "调试：标签放大镜").slug("nekoDbgLguiTabsLens").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS_LENS)));
+                items.add(UItem.asCheck(dbgM2LegacyMotionRow, "调试：底栏使用 M1 弹簧").slug("nekoDbgM2LegacyMotion").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M2_LEGACY_MOTION)));
                 items.add(UItem.asCheck(dbgCardShadowRow, "调试：聊天卡片阴影").slug("nekoDbgLguiCardShadow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW)));
                 items.add(UItem.asCheck(dbgOtherRow, "调试：其他玻璃（标题栏/搜索框/输入框）").slug("nekoDbgLguiOther").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER)));
                 items.add(UItem.asCheck(dbgHudRow, "调试：显示性能面板").slug("nekoDbgLguiHud").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD)));
@@ -249,7 +251,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
             });
-        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow || id == dbgMenuFlowRow || id == dbgTabCheapRow || id == dbgBarCheapRow || id == dbgBarLensRow || id == dbgTabsLensRow) {
+        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow || id == dbgMenuFlowRow || id == dbgTabCheapRow || id == dbgBarCheapRow || id == dbgBarLensRow || id == dbgTabsLensRow || id == dbgM2LegacyMotionRow) {
             final String key = id == dbgBarRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR
                     : id == dbgTabsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS
                     : id == dbgCardShadowRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW
@@ -259,6 +261,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                     : id == dbgBarCheapRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR_CHEAP
                     : id == dbgBarLensRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR_LENS
                     : id == dbgTabsLensRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS_LENS
+                    : id == dbgM2LegacyMotionRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M2_LEGACY_MOTION
                     : tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD;
             final boolean on = tw.nekomimi.nekogram.glass.LguiDebug.toggle(key);
             if (view instanceof TextCheckCell) {
