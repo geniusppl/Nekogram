@@ -1889,6 +1889,9 @@ public class FilterTabsView extends FrameLayout {
                 NekoGlass.lguiPillColor(dark), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000,
                 lguiLabelsPainter);
             lens.invalidateLabels();
+            // smart-43: re-record next frame so the warmed (live, whole-width) lens node leaves this
+            // view's display list instead of being re-rendered with every backdrop change at rest
+            postInvalidateOnAnimation();
         } catch (Throwable ignore) {
         }
     }

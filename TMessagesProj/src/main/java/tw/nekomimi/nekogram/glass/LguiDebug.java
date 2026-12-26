@@ -232,6 +232,7 @@ public final class LguiDebug {
         }
         tSum[slot] += ns;
         tCnt[slot]++;
+        drawMask |= 1 << slot;
         if (ns > tMax[slot]) {
             tMax[slot] = ns;
         }
@@ -257,6 +258,203 @@ public final class LguiDebug {
         fmGpuCnt = 0;
     }
 
+
+    // ---- smart-43: stall sampler (main-thread watchdog), only while the HUD is shown ----
+    /** Bits of T_* slots that ran since the last main-thread heartbeat. */
+    public static volatile int drawMask;
+    private static final String[] SLOT_NAMES = {"tabRec", "tabLive", "tabDraw", "lens", "barRec", "barLive", "barDraw", "tabsView"};
+    private static final Object stallLock = new Object();
+    private static final java.util.ArrayList<String[]> stalls = new java.util.ArrayList<>(); // {sig, text}
+    private static volatile String worstFrame = "";
+    private static volatile long worstFrameNs, worstFrameAt;
+
+    static String masks(int m) {
+        if (m == 0) {
+            return "none";
+        }
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < SLOT_NAMES.length; i++) {
+            if ((m & (1 << i)) != 0) {
+                if (b.length() > 0) b.append(',');
+                b.append(SLOT_NAMES[i]);
+            }
+        }
+        return b.toString();
+    }
+
+    private static boolean sysFrame(String c) {
+        return c.startsWith("android.") || c.startsWith("com.android.") || c.startsWith("java.")
+            || c.startsWith("dalvik.") || c.startsWith("libcore.") || c.startsWith("androidx.") || c.startsWith("kotlin");
+    }
+
+    /** Compact top of a stack: first 3 frames always, then app frames only, ≤12 in total. */
+    static String compact(StackTraceElement[] st) {
+        final StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (int i = 0; i < st.length && n < 12; i++) {
+            final String c = st[i].getClassName();
+            if (i >= 3 && sysFrame(c)) {
+                continue;
+            }
+            final int dot = c.lastIndexOf('.');
+            if (n > 0) b.append(" < ");
+            b.append(dot >= 0 ? c.substring(dot + 1) : c).append('.').append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
+            n++;
+        }
+        return b.toString();
+    }
+
+    private static boolean renderBlocked(StackTraceElement[] st) {
+        for (int i = 0; i < Math.min(4, st.length); i++) {
+            final String m = st[i].getClassName() + "." + st[i].getMethodName();
+            if (m.contains("nSyncAndDrawFrame") || m.contains("syncAndDraw") || m.contains("nDrawFrame")
+                || m.contains("HardwareRenderer.n") || m.contains("ThreadedRenderer.n") || m.contains("nFence") || m.contains("nDestroy")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void addStall(String sig, String text) {
+        synchronized (stallLock) {
+            for (int i = 0; i < stalls.size(); i++) {
+                if (stalls.get(i)[0].equals(sig)) {
+                    stalls.remove(i);
+                    break;
+                }
+            }
+            stalls.add(0, new String[]{sig, text});
+            while (stalls.size() > 2) {
+                stalls.remove(stalls.size() - 1);
+            }
+        }
+        try {
+            final Context c = ApplicationLoader.applicationContext;
+            if (c != null) {
+                final StringBuilder b = new StringBuilder();
+                synchronized (stallLock) {
+                    for (String[] e : stalls) b.append(e[1]).append("\n\n");
+                }
+                b.append(worstFrame).append('\n');
+                java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(c.getFilesDir(), "neko_stall.txt"));
+                try {
+                    out.write(b.toString().getBytes("UTF-8"));
+                } finally {
+                    out.close();
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
+    static String[] stallTexts() {
+        synchronized (stallLock) {
+            final String[] r = new String[stalls.size()];
+            for (int i = 0; i < r.length; i++) r[i] = stalls.get(i)[1];
+            return r;
+        }
+    }
+
+    /** Heartbeat watchdog: a beat is posted to the main looper every 100 ms; no answer for >300 ms = stall. */
+    static final class StallDog implements Runnable {
+        private final Handler main = new Handler(android.os.Looper.getMainLooper());
+        private HandlerThread thread;
+        private Handler dog;
+        private volatile long beatPostedAt, beatAnswered;
+        private volatile boolean running;
+        private StackTraceElement[] first, deep;
+        private int maskAt;
+        private final Runnable beat = () -> {
+            beatAnswered = beatPostedAt;
+            drawMask = 0;
+        };
+
+        void start() {
+            if (running) return;
+            running = true;
+            thread = new HandlerThread("nekoStallDog");
+            thread.start();
+            dog = new Handler(thread.getLooper());
+            dog.post(this);
+        }
+
+        void stop() {
+            running = false;
+            if (thread != null) {
+                thread.quitSafely();
+                thread = null;
+            }
+            dog = null;
+        }
+
+        @Override
+        public void run() {
+            if (!running) return;
+            try {
+                final long now = SystemClock.uptimeMillis();
+                if (beatAnswered == beatPostedAt) {
+                    if (first != null) {
+                        finish(now);
+                    }
+                    beatPostedAt = now;
+                    main.post(beat);
+                } else {
+                    final long waited = now - beatPostedAt;
+                    if (waited > 300 && first == null) {
+                        first = android.os.Looper.getMainLooper().getThread().getStackTrace();
+                        maskAt = drawMask;
+                    } else if (waited > 1500 && deep == null) {
+                        deep = android.os.Looper.getMainLooper().getThread().getStackTrace();
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            final Handler d = dog;
+            if (running && d != null) d.postDelayed(this, 100);
+        }
+
+        private void finish(long now) {
+            final long ms = now - beatPostedAt;
+            final StackTraceElement[] st = deep != null ? deep : first;
+            first = null;
+            deep = null;
+            final String top = compact(st);
+            final boolean rt = renderBlocked(st);
+            final String text = "STALL " + ms + "ms" + (rt ? " [RenderThread sync]" : "") + " glass:" + masks(maskAt | drawMask) + " | " + top;
+            addStall(top, text);
+        }
+    }
+
+    /** FrameMetrics breakdown of a slow frame (ms), kept for 5 s as the worst one. */
+    @androidx.annotation.RequiresApi(api = 24)
+    static void onFrame(FrameMetrics fm, long total) {
+        if (total < 300_000_000L) return;
+        final long now = SystemClock.uptimeMillis();
+        if (total < worstFrameNs && now - worstFrameAt < 5000) return;
+        worstFrameNs = total;
+        worstFrameAt = now;
+        final StringBuilder b = new StringBuilder("WORST ").append(total / 1_000_000).append("ms unk ")
+            .append(ms(fm, FrameMetrics.UNKNOWN_DELAY_DURATION)).append(" in ").append(ms(fm, FrameMetrics.INPUT_HANDLING_DURATION))
+            .append(" anim ").append(ms(fm, FrameMetrics.ANIMATION_DURATION)).append(" lay ").append(ms(fm, FrameMetrics.LAYOUT_MEASURE_DURATION))
+            .append(" draw ").append(ms(fm, FrameMetrics.DRAW_DURATION)).append(" sync ").append(ms(fm, FrameMetrics.SYNC_DURATION))
+            .append(" issue ").append(ms(fm, FrameMetrics.COMMAND_ISSUE_DURATION)).append(" swap ").append(ms(fm, FrameMetrics.SWAP_BUFFERS_DURATION));
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.append(" gpu ").append(ms(fm, FrameMetrics.GPU_DURATION));
+        }
+        b.append(" glass:").append(masks(drawMask));
+        worstFrame = b.toString();
+    }
+
+    @androidx.annotation.RequiresApi(api = 24)
+    private static long ms(FrameMetrics fm, int id) {
+        try {
+            final long v = fm.getMetric(id);
+            return v < 0 ? -1 : v / 1_000_000;
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
     @SuppressLint("ViewConstructor")
     public static final class Hud extends View {
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -270,6 +468,8 @@ public final class LguiDebug {
         private Window.OnFrameMetricsAvailableListener metricsListener;
         private Window window;
         private boolean metrics;
+        private final StallDog dogRunner = new StallDog();
+        private final java.util.ArrayList<String> extra = new java.util.ArrayList<>();
         private final ViewTreeObserver.OnDrawListener drawListener = () -> {
             drawsSinceTick++;
             final long now = SystemClock.uptimeMillis();
@@ -327,14 +527,34 @@ public final class LguiDebug {
             lines[7] = "lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = 0;
             resetTimes();
+            final int before = extra.size();
+            extra.clear();
+            if (SystemClock.uptimeMillis() - worstFrameAt > 5000) {
+                worstFrame = worstFrameNs == 0 ? "" : worstFrame;
+                worstFrameNs = 0;
+            }
+            if (worstFrame.length() > 0) wrap(worstFrame);
+            for (String t : stallTexts()) wrap(t);
+            if (extra.size() != before) requestLayout();
             invalidate();
+        }
+
+        private void wrap(String t) {
+            final float w = AndroidUtilities.dp(266);
+            int i = 0;
+            while (i < t.length() && extra.size() < 24) {
+                int n = text.breakText(t, i, t.length(), true, w, null);
+                if (n <= 0) n = 1;
+                extra.add(t.substring(i, i + n));
+                i += n;
+            }
         }
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             final Paint.FontMetrics fm = text.getFontMetrics();
             final float lh = fm.descent - fm.ascent;
-            setMeasuredDimension(AndroidUtilities.dp(270), (int) Math.ceil(lh * lines.length + AndroidUtilities.dp(4)));
+            setMeasuredDimension(AndroidUtilities.dp(270), (int) Math.ceil(lh * (lines.length + extra.size()) + AndroidUtilities.dp(4)));
         }
 
         @Override
@@ -354,6 +574,12 @@ public final class LguiDebug {
                 canvas.drawText(l, AndroidUtilities.dp(3), y, text);
                 y += lh;
             }
+            text.setColor(0xFFFFCC33);
+            for (String l : extra) {
+                canvas.drawText(l, AndroidUtilities.dp(3), y, text);
+                y += lh;
+            }
+            text.setColor(0xFF00FF66);
         }
 
         private boolean attached, hooked;
@@ -393,6 +619,7 @@ public final class LguiDebug {
                             if (total > fmTotalMax) {
                                 fmTotalMax = total;
                             }
+                            onFrame(frameMetrics, total);
                             if (Build.VERSION.SDK_INT >= 31) {
                                 final long gpu = frameMetrics.getMetric(FrameMetrics.GPU_DURATION);
                                 if (gpu >= 0) {
@@ -421,6 +648,10 @@ public final class LguiDebug {
                 getViewTreeObserver().addOnDrawListener(drawListener);
             } catch (Throwable ignore) {
             }
+            try {
+                dogRunner.start();
+            } catch (Throwable ignore) {
+            }
             removeCallbacks(tick);
             postDelayed(tick, 1000);
         }
@@ -432,6 +663,10 @@ public final class LguiDebug {
             hooked = false;
             removeCallbacks(hook);
             removeCallbacks(tick);
+            try {
+                dogRunner.stop();
+            } catch (Throwable ignore) {
+            }
             try {
                 getViewTreeObserver().removeOnDrawListener(drawListener);
             } catch (Throwable ignore) {
