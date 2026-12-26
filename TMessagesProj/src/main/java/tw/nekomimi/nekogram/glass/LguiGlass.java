@@ -396,9 +396,40 @@ public final class LguiGlass {
 
     private static Shader empty;
 
+    private static android.graphics.BitmapShader emptyBitmap;
+
+    /**
+     * smart-45: the "nothing" child of every glass shader is a 1×1 clear bitmap with the same
+     * tiling and filtering as the labels' bitmap, so a glass with labels and one without are one
+     * GPU program (a gradient child made the driver compile a second, seconds-long, program).
+     */
+    /**
+     * smart-45: a layer size that never fits a texture bucket exactly (above 16 px, not a power of
+     * two), so every glass layer is sampled the same way and the GPU keeps one program per shader.
+     */
+    public static int stableDim(int v) {
+        v = Math.max(17, v);
+        return (v & (v - 1)) == 0 ? v + 1 : v;
+    }
+
+    public static Shader emptyBitmapShader() {
+        if (emptyBitmap == null) {
+            final android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            b.eraseColor(0);
+            emptyBitmap = labelShader(b);
+        }
+        return emptyBitmap;
+    }
+
+    /** A bitmap child of the glass shaders: clamped (one GPU program for all). */
+    public static android.graphics.BitmapShader labelShader(android.graphics.Bitmap b) {
+        // the labels' own filtering as before (default): only the type of the child matters here
+        return new android.graphics.BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+    }
+
     private static Shader empty() {
         if (empty == null) {
-            empty = new android.graphics.LinearGradient(0, 0, 1, 0, 0, 0, Shader.TileMode.CLAMP);
+            empty = LguiGlass.emptyBitmapShader();
         }
         return empty;
     }
@@ -671,7 +702,7 @@ public final class LguiGlass {
             }
             final int atlasW = levels > 0 ? w0 + cw[skip + 1] : w0;
             final int atlasH = Math.max(h0, (int) Math.ceil(y));
-            final int nodeW = Math.max(w, atlasW), nodeH = Math.max(h, atlasH);
+            final int nodeW = stableDim(Math.max(w, atlasW)), nodeH = stableDim(Math.max(h, atlasH));
             out.setPosition(0, 0, nodeW, nodeH);
             c = out.beginRecording(nodeW, nodeH);
             try {

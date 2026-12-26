@@ -1226,6 +1226,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         private final Rect outlineRect = new Rect();
         private final RenderNode renderNode = new RenderNode("BlurredNode");
         private final RenderNode renderNodeFill = new RenderNode("BlurredFill");
+        private boolean lguiLayer;
         private final Paint paintShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LiquidGlassEffect liquidGlassEffect;
         /** The bar-ness the effect was made for (see lguiBar). */
@@ -1481,6 +1482,16 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 renderNodeFill.setRenderEffect(null);
                 liquidGlassEffect = new LiquidGlassEffect(renderNodeFill, liquidGlassEffectBar = lguiBar);
             }
+            // smart-45: an LGUI glass is a layer of its own: its effect node (renderNodeFill) is
+            // always filtered whole, at the same size, wherever the view is clipped (a page
+            // sliding in/out on a tab switch cut it every frame → new GPU programs, seconds each)
+            if (Build.VERSION.SDK_INT >= 33) {
+                final boolean layer = liquidGlassEffect != null && (liquidGlassEffect.isLgui() || liquidGlassEffect.isLguiRest());
+                if (layer != lguiLayer) {
+                    lguiLayer = layer;
+                    renderNode.setUseCompositingLayer(layer, null);
+                }
+            }
             final Rect b = boundProps.boundsWithPadding;
             final float sL = b.left + getSourceOffsetX();
             final float sT = b.top + getSourceOffsetY();
@@ -1598,6 +1609,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                         pc.restore();
                     }
                 });
+                tw.nekomimi.nekogram.glass.LguiDebug.topo(lguiFloating ? "bar" : "tabs", renderNodeFill.getWidth(), renderNodeFill.getHeight());
                 if (lguiBarNow) {
                     // HUD: the live material's record (the slots that timed the old capture)
                     tw.nekomimi.nekogram.glass.LguiDebug.time(lguiFloating ? tw.nekomimi.nekogram.glass.LguiDebug.T_BAR_SHOT : tw.nekomimi.nekogram.glass.LguiDebug.T_TAB_SHOT, System.nanoTime() - tl);

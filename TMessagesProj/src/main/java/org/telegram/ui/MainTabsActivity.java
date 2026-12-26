@@ -279,6 +279,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 }
 
                 super.dispatchDraw(canvas);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    // smart-45: the glass' GPU programs compiled once at rest, not on a tab switch
+                    tw.nekomimi.nekogram.glass.LguiWarm.draw(this, canvas);
+                }
                 blur3_invalidateBlur();
                 blur3_updateFadeColors();
             }

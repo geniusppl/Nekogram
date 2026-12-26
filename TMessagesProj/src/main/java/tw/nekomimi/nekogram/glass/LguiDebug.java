@@ -213,6 +213,27 @@ public final class LguiDebug {
     // ---- counters (UI thread; a lost increment does not matter) ----
     public static int capBar;      // LguiBackdrop heavy captures (async request + sync snapshot)
     public static int shNew;       // smart-42: RuntimeShader compiles + label bitmaps allocated
+    // smart-45: distinct glass effect topologies seen (kind | inputs | layer size fit), HUD "topo N"
+    private static final java.util.HashSet<String> topoSeen = new java.util.HashSet<>();
+    public static volatile String topoLast = "";
+    public static int topoCount() {
+        synchronized (topoSeen) {
+            return topoSeen.size();
+        }
+    }
+    /** Records one glass effect set up: what it is, what it reads, and how its layer's size fits a texture bucket. */
+    public static void topo(String kind, int w, int h) {
+        final String key = kind + "|" + fit(w) + fit(h);
+        synchronized (topoSeen) {
+            if (topoSeen.size() < 512 && topoSeen.add(key)) {
+                topoLast = key;
+            }
+        }
+    }
+    private static char fit(int v) {
+        // Skia buckets approx textures by powers of two (min 16): an exact fit samples another way
+        return v <= 16 ? 's' : (v & (v - 1)) == 0 ? 'x' : 'a';
+    }
     public static int tabCheapRec; // smart-44: tab track records over the raw strip capture
     public static int fxNew;       // smart-42: LGUI RenderEffects created
     public static int shader;      // LguiGlass.apply + LguiTabLens.draw (full LGUI shader set up / drawn)
@@ -535,7 +556,7 @@ public final class LguiDebug {
             lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)");
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
-            lines[7] = "lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
+            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = 0;
             resetTimes();
             final int before = extra.size();

@@ -280,6 +280,9 @@ public class LiquidGlassEffect {
             }
             phaseEffect = RenderEffect.createRuntimeShaderEffect(shader, inputName());
             tw.nekomimi.nekogram.glass.LguiDebug.fxNew++;
+            if (lguiRest) {
+                tw.nekomimi.nekogram.glass.LguiDebug.topo(shader == plainShader ? "rest" : "restArrow", node.getWidth(), node.getHeight());
+            }
             effectPool[effectIndex] = phaseEffect;
             effectPoolCenterX[effectIndex] = centerX;
             effectPoolCenterY[effectIndex] = centerY;

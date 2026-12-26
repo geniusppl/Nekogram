@@ -192,7 +192,7 @@ public final class LguiRestGlass {
     /** The backdrop (`back`, may be null for tinted glass) and the front layer (null = none). */
     public static void setInputs(RuntimeShader s, @Nullable Shader back, @Nullable Shader front, boolean backIsNode) {
         if (empty == null) {
-            empty = new android.graphics.LinearGradient(0, 0, 1, 0, 0, 0, Shader.TileMode.CLAMP);
+            empty = LguiGlass.emptyBitmapShader();
         }
         if (!backIsNode) {
             try {

@@ -65,6 +65,11 @@ public final class LguiTabLens {
     private final int kind;
     private RuntimeShader shader;
     private final RenderNode node = new RenderNode("nekoLguiTabLens");
+    private final RenderNode wrap = new RenderNode("nekoLguiTabLensWrap");
+
+    {
+        wrap.setUseCompositingLayer(true, null);
+    }
     private final LguiGlass.Atlas atlas = new LguiGlass.Atlas();
     private final LguiGlass.Lens lens = new LguiGlass.Lens();
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -159,7 +164,7 @@ public final class LguiTabLens {
             }
             final Canvas c = new Canvas(labels);
             painter.paint(c);
-            labelsShader = new BitmapShader(labels, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            labelsShader = LguiGlass.labelShader(labels);
         } catch (Throwable e) {
             // e.g. a hardware bitmap among the icons: the lens goes without its magnified labels
             labelsFailed = true;
@@ -267,8 +272,8 @@ public final class LguiTabLens {
             final int cr = useFrozen ? (frozen != null ? frozenR : viewW + padX) : r;
             final int cb = useFrozen ? (frozen != null ? frozenB : b + dp(8)) : b;
             // smart-42: sizes rounded up to 16 px so the jelly's stretch does not reallocate the layers every frame
-            final int nodeW = (Math.max(1, (int) Math.ceil((cr - cl) / ss)) + 15) & ~15;
-            final int nodeH = (Math.max(1, (int) Math.ceil((cb - ct) / ss)) + 15) & ~15;
+            final int nodeW = LguiGlass.stableDim((Math.max(1, (int) Math.ceil((cr - cl) / ss)) + 15) & ~15);
+            final int nodeH = LguiGlass.stableDim((Math.max(1, (int) Math.ceil((cb - ct) / ss)) + 15) & ~15);
             final LguiGlass.Lens m = lens.reset();
             m.originX = 0;
             m.originY = 0;
@@ -358,11 +363,23 @@ public final class LguiTabLens {
             LguiGlass.setInputs(shader, null, tabs ? null : labelsShader, true);
             node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "uBack"));
             LguiDebug.fxNew++;
+            LguiDebug.topo(tabs ? "lensTabs" : "lensBar", nodeW, nodeH);
+            // smart-45: the effect node sits in a layer of its own size, so it is always filtered
+            // whole: a clip cutting into it (lens edges, the page sliding away) gave the GPU a
+            // sub-rect input, i.e. another shader program compiled for seconds on the RenderThread.
+            final int wrapW = Math.max(1, node.getWidth()), wrapH = Math.max(1, node.getHeight());
+            wrap.setPosition(0, 0, wrapW, wrapH);
+            final RecordingCanvas wc = wrap.beginRecording(wrapW, wrapH);
+            try {
+                wc.drawRenderNode(node);
+            } finally {
+                wrap.endRecording();
+            }
             canvas.save();
             canvas.clipRect(l, t, r, b);
             canvas.translate(cl, ct);
             canvas.scale(ss, ss);
-            canvas.drawRenderNode(node);
+            canvas.drawRenderNode(wrap);
             canvas.restore();
             return true;
         } catch (Throwable e) {
