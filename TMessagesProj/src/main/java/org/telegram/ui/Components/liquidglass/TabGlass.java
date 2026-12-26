@@ -11,6 +11,7 @@ import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
 import android.os.SystemClock;
+import android.os.Trace;
 import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewTreeObserver;
