@@ -440,6 +440,19 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
         tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
         tabsView.setBackground(tabsViewBackground);
+        tabsView.configureM1Glass(tabsViewBackground, () -> {
+            final BaseFragment current = getCurrentVisibleFragment();
+            if (current instanceof DialogsActivity) return ((DialogsActivity) current).getM1GlassContent();
+            return current != null ? current.getSimpleGlassContentView() : null;
+        }, () -> {
+            if (tabsView.hasM1Glass()) {
+                for (int i = 0; i < fragmentsArr.size(); i++) {
+                    fragmentsArr.valueAt(i).fragment.setParentGlass(null, null);
+                }
+            } else {
+                blur3_invalidateBlur();
+            }
+        });
 
         BlurredBackgroundDrawableViewFactory iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
         iBlur3FactoryFade.setSourceRootView(viewPositionWatcher, contentView);
@@ -787,8 +800,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         if (tabsView != null) {
             selectTab(viewPager.getCurrentPosition(), true);
             setGestureSelectedOverride(0, false);
+            tabsView.setM1Paging(false);
         }
         blur3_invalidateBlur();
+        if (tabsView != null) tabsView.refreshM1Glass();
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
@@ -814,6 +829,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         if (tabsView != null) {
             final float position = viewPager.getPositionAnimated();
+            tabsView.setM1Paging(true);
             setGestureSelectedOverride(position, isDragByGesture);
             if (isDragByGesture) {
                 selectTab(Math.round(position), true);
@@ -921,6 +937,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             GlassTabView tab = tabs[a];
             tab.setSelected(indexToPosition(a) == position, animated);
         }
+        if (tabsView != null && tabsView.hasM1Glass()) tabsView.invalidate();
     }
 
     public void setGestureSelectedOverride(float animatedPosition, boolean allow) {
@@ -929,7 +946,20 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             final float visibility = Math.max(0, 1f - Math.abs(position - animatedPosition));
             tabs[index].setGestureSelectedOverride(visibility, allow);
         }
+        if (allow) {
+            final int first = (int) Math.floor(animatedPosition);
+            tabsView.setM1PageProgress(m1TabAt(first), m1TabAt(first + 1), animatedPosition - first);
+        } else {
+            tabsView.setM1PageProgress(null, null, 0);
+        }
         tabsView.invalidate();
+    }
+
+    private View m1TabAt(int position) {
+        for (int index : TABS_ORDER) {
+            if (indexToPosition(index) == position && tabsView.isViewVisible(tabs[index])) return tabs[index];
+        }
+        return null;
     }
 
 
@@ -1269,6 +1299,14 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         public void setTabsVisible(boolean visible) {
             animatorTabsVisible.setValue(visible, true);
         }
+
+        @Override
+        public boolean hasM1Glass() { return tabsView != null && tabsView.hasM1Glass(); }
+
+        @Override
+        public void invalidateM1Backdrop() {
+            if (tabsView != null) tabsView.invalidateM1Backdrop();
+        }
     }
 
 
@@ -1367,6 +1405,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     private void blur3_onFragmentGlassCaptured() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && iBlur3SourceTabGlass != null) {
+            if (tabsView != null && tabsView.hasM1Glass()) return;
             iBlur3SourceTabGlass.invalidateRenderer();
             iBlur3SourceTabFrosted.invalidateRenderer();
             blur3_invalidateBlur();
@@ -1399,6 +1438,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void blur3_invalidateBlur() {
+        if (tabsView != null && tabsView.hasM1Glass()) return;
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || iBlur3SourceTabGlass == null || fragmentView == null) {
             return;
         }
@@ -1423,6 +1463,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     private void blur3_updateColors() {
         blur3_updateFadeColors();
+        if (tabsView != null) tabsView.refreshM1Glass();
         if (tabsViewBackground != null) {
             tabsViewBackground.updateColors();
         }
