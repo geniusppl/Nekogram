@@ -73,9 +73,13 @@ public class BlurredRecyclerView extends RecyclerListView {
 
     @Override
     public void capture(Canvas canvas, RectF position) {
+        final boolean previous = alwaysDrawChild;
         alwaysDrawChild = true;
-        super.capture(canvas, position);
-        alwaysDrawChild = false;
+        try {
+            super.capture(canvas, position);
+        } finally {
+            alwaysDrawChild = previous;
+        }
     }
 
     @Override
