@@ -217,6 +217,29 @@ public final class GlassSourceRenderNode implements GlassSource, BlurredBackgrou
         }
     }
 
+    /**
+     * smart-44: like {@link #drawDownsampled} but the page's raw capture (no pre-blurred copies) into
+     * `canvas`, clipped to the bounds plus `outset` px; false when this source has no such capture.
+     */
+    public boolean drawRawDownsampled(@NonNull Canvas canvas, @NonNull RectF boundsRelativeRoot, int targetDownsample, float targetOriginX, float targetOriginY, float outset) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableNoiseSuppressor == null || glassCaptureSourceCanvas != null || inRecording || !canvas.isHardwareAccelerated()) {
+            return false;
+        }
+        final int ds = Math.max(1, targetDownsample);
+        canvas.save();
+        canvas.scale(1f / ds, 1f / ds);
+        canvas.translate(-targetOriginX, -targetOriginY);
+        canvas.clipRect(boundsRelativeRoot.left - outset, boundsRelativeRoot.top - outset, boundsRelativeRoot.right + outset, boundsRelativeRoot.bottom + outset);
+        scrollableNoiseSuppressor.drawInlineRaw(canvas);
+        canvas.restore();
+        return true;
+    }
+
+    @Nullable
+    public GlassSource getUnderSource() {
+        return underSource;
+    }
+
     public GlassSource getFallbackSource() {
         return fallbackSource;
     }

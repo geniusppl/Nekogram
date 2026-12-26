@@ -1586,7 +1586,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                         pc.restore();
                     } else if (downsample > 1) {
                         sourceBounds.set(sL, sT, sR, sB);
-                        ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(pc, sourceBounds, downsample, originX, originY);
+                        if (!lguiFloating && drawTabTrackCheap(pc, downsample, originX, originY)) {
+                            // smart-44: folder-tab track over the raw strip capture (see drawTabTrackCheap)
+                        } else {
+                            ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(pc, sourceBounds, downsample, originX, originY);
+                        }
                     } else {
                         pc.save();
                         pc.translate(-sL, -sT);
@@ -1623,6 +1627,60 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 }
             }
             renderNode.endRecording();
+        }
+
+        /**
+         * smart-44 (smart-43 HUD: RenderThread "issue" ~3.6 s/frame, GPU 7 ms, only with the tab glass):
+         * the folder-tab track read DialogsActivity's glass source = the noise suppressor's
+         * blurred + saturated full-width copies (several RenderEffect layers chained behind the list)
+         * inside its own mip chain + RuntimeShader. Now it reads only the raw capture of the strip
+         * region (one display list per part, clipped to the strip + a small margin), drawn into one
+         * small layer of the track's own size (renderNodeFill's px) with the x3 saturation as that
+         * layer's paint; the shader's own frost does the blur. The layer re-renders only when the
+         * list under the strip changes. Falls back to the old path for any other source.
+         */
+        private RenderNode tabRawNode;
+        private Paint tabRawPaint;
+
+        private boolean drawTabTrackCheap(Canvas pc, int downsample, float originX, float originY) {
+            if (Build.VERSION.SDK_INT < 33 || !(source instanceof org.telegram.utils.glass.source.GlassSourceRenderNode)
+                || !tw.nekomimi.nekogram.glass.LguiDebug.tabCheapOn()) {
+                return false;
+            }
+            final org.telegram.utils.glass.source.GlassSourceRenderNode src = (org.telegram.utils.glass.source.GlassSourceRenderNode) source;
+            final int w = Math.max(1, renderNodeFill.getWidth()), h = Math.max(1, renderNodeFill.getHeight());
+            if (tabRawNode == null) {
+                tabRawNode = new RenderNode("nekoTabRaw");
+                tabRawPaint = new Paint();
+                final android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+                cm.setSaturation(3f);
+                tabRawPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+                tabRawNode.setUseCompositingLayer(true, tabRawPaint);
+            }
+            tabRawNode.setPosition(0, 0, w, h);
+            final android.graphics.RecordingCanvas rc = tabRawNode.beginRecording(w, h);
+            boolean ok;
+            try {
+                ok = src.drawRawDownsampled(rc, sourceBounds, downsample, originX, originY, downsample * 4f);
+            } finally {
+                tabRawNode.endRecording();
+            }
+            if (!ok) {
+                tabRawNode.discardDisplayList();
+                return false;
+            }
+            final GlassSource under = src.getUnderSource();
+            if (under != null) {
+                pc.save();
+                pc.scale(1f / downsample, 1f / downsample);
+                pc.translate(-originX, -originY);
+                final int outset = downsample * 2;
+                under.draw(pc, sourceBounds.left - outset, sourceBounds.top - outset, sourceBounds.right + outset, sourceBounds.bottom + outset);
+                pc.restore();
+            }
+            pc.drawRenderNode(tabRawNode);
+            tw.nekomimi.nekogram.glass.LguiDebug.tabCheapRec++;
+            return true;
         }
 
         // smart-34 debug: this glass replaced by a flat fill (no shader, no blur, no capture)
@@ -1704,6 +1762,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         void discard() {
             renderNode.discardDisplayList();
             renderNodeFill.discardDisplayList();
+            if (tabRawNode != null) {
+                tabRawNode.discardDisplayList();
+            }
             tw.nekomimi.nekogram.glass.LguiBackdrop.unwatch(lguiBackdropWatcher);
             org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(lguiRetake);
             lguiRetakePosted = false;

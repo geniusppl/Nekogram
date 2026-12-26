@@ -38,8 +38,10 @@ public final class LguiDebug {
     public static final String KEY_HUD = "nekoDbgLguiHud";
     /** smart-35: GlassSelect's open/close motion (gooey stretch) on popup menus. */
     public static final String KEY_MENU_FLOW = "nekoDbgLguiMenuFlow";
+    /** smart-44: the folder-tab track reads the raw strip capture (off = the old pre-blurred source). */
+    public static final String KEY_TAB_CHEAP = "nekoDbgLguiTabCheap";
 
-    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true;
+    public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true, tabCheap = true;
     private static boolean loaded;
 
     private static SharedPreferences prefs() {
@@ -59,6 +61,7 @@ public final class LguiDebug {
             other = p.getBoolean(KEY_OTHER, true);
             hud = p.getBoolean(KEY_HUD, true);
             menuFlow = p.getBoolean(KEY_MENU_FLOW, true);
+            tabCheap = p.getBoolean(KEY_TAB_CHEAP, true);
         } catch (Throwable ignore) {
         }
     }
@@ -126,6 +129,11 @@ public final class LguiDebug {
         }
     }
 
+    public static boolean tabCheapOn() {
+        load();
+        return tabCheap;
+    }
+
     public static boolean menuFlowOn() {
         load();
         return menuFlow;
@@ -139,6 +147,7 @@ public final class LguiDebug {
             case KEY_CARD_SHADOW: return cardShadow;
             case KEY_OTHER: return other;
             case KEY_MENU_FLOW: return menuFlow;
+            case KEY_TAB_CHEAP: return tabCheap;
             default: return hud;
         }
     }
@@ -152,6 +161,7 @@ public final class LguiDebug {
             case KEY_CARD_SHADOW: cardShadow = v; break;
             case KEY_OTHER: other = v; break;
             case KEY_MENU_FLOW: menuFlow = v; break;
+            case KEY_TAB_CHEAP: tabCheap = v; break;
             default: hud = v; break;
         }
         try {
@@ -203,6 +213,7 @@ public final class LguiDebug {
     // ---- counters (UI thread; a lost increment does not matter) ----
     public static int capBar;      // LguiBackdrop heavy captures (async request + sync snapshot)
     public static int shNew;       // smart-42: RuntimeShader compiles + label bitmaps allocated
+    public static int tabCheapRec; // smart-44: tab track records over the raw strip capture
     public static int fxNew;       // smart-42: LGUI RenderEffects created
     public static int shader;      // LguiGlass.apply + LguiTabLens.draw (full LGUI shader set up / drawn)
     public static int rest;        // LguiRestGlass.apply
@@ -521,11 +532,11 @@ public final class LguiDebug {
             lines[2] = "rest " + rest + " cardBake " + cardBake + " cardLive " + cardLive;
             lines[3] = "fragCap " + fragCap + " inv " + engInv + " invDraw " + engInvDraw + " trig " + trigReal + "/" + trigSoft + " shNew " + shNew + " fx " + fxNew;
             final int gc = fmGpuCnt;
-            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep;
+            lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)");
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
             lines[7] = "lens " + tm(T_LENS) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0);
-            shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = 0;
+            shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = 0;
             resetTimes();
             final int before = extra.size();
             extra.clear();

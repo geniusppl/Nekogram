@@ -104,6 +104,31 @@ public class DownscaleScrollableNoiseSuppressor {
         }
     }
 
+    /**
+     * smart-44: the captured parts as they are (no blur, no saturation, no downscale copies): one
+     * display list per part referencing the list's own nodes. Cheap for a lens/track that blurs on
+     * its own (Liquid Glass UI folder-tab track).
+     */
+    public void drawInlineRaw(Canvas canvas) {
+        for (int b = 0; b < rectRenderNodesCount; b++) {
+            final SourcePart sourcePart = rectRenderNodes.get(b);
+            if (canvas.quickReject(sourcePart.position.left, sourcePart.position.top, sourcePart.position.right, sourcePart.position.bottom)) {
+                continue;
+            }
+            if (!sourcePart.renderNode.hasDisplayList()) {
+                hasLostDisplayLists = true;
+                continue;
+            }
+            canvas.save();
+            canvas.translate(sourcePart.position.left, sourcePart.position.top);
+            if (k > 1) {
+                canvas.scale(k, k);
+            }
+            canvas.drawRenderNode(sourcePart.renderNode);
+            canvas.restore();
+        }
+    }
+
     /** How many pixels of the screen are in a pixel of what {@link #drawInline} draws; on the grid of the screen, positions are on a 16 px one. */
     public int getDownsample(int index) {
         if (!isLiquidGlassEnabled || rectRenderNodesCount == 0) {
