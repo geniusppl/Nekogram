@@ -71,6 +71,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.liquidglass.TabGlass;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Stories.recorder.HintView2;
 
@@ -1307,11 +1308,81 @@ public class FilterTabsView extends FrameLayout {
     BlurredBackgroundDrawable blurredBackgroundDrawable;
 
     public void setBlurredBackground(BlurredBackgroundDrawable drawable) {
-        if (drawable != null) {
-            // Liquid Glass UI: the folder tabs' track is one of the two glasses with the full material
-            drawable.setLguiBar(true);
+        blurredBackgroundDrawable = drawable;
+        updateM1Background();
+    }
+
+    private TabGlass m1Glass;
+    private final RectF m1Target = new RectF(), m1Next = new RectF(), m1Viewport = new RectF();
+    private boolean m1Pressed;
+    private int m1TouchPosition = RecyclerListView.NO_POSITION;
+
+    public void configureM1Glass(TabGlass.Source source) {
+        m1Glass = new TabGlass(this, false, source,
+                () -> Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), this::updateM1Background);
+    }
+
+    private void updateM1Background() {
+        final int l = getPaddingLeft(), t = getPaddingTop(), r = getPaddingRight(), b = getPaddingBottom();
+        setBackground(m1Glass != null && m1Glass.active() ? null : blurredBackgroundDrawable);
+        setPadding(l, t, r, b);
+    }
+
+    public boolean hasM1Glass() { return m1Glass != null && m1Glass.active(); }
+
+    public void invalidateM1Backdrop() {
+        if (m1Glass != null) m1Glass.contentChanged();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (m1Glass != null) m1Glass.attach();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        m1Pressed = false;
+        m1TouchPosition = RecyclerListView.NO_POSITION;
+        if (m1Glass != null) m1Glass.detach();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (m1Glass != null) m1Glass.visibilityChanged();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (m1Glass != null && m1Glass.active()) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    final View hit = listView.findChildViewUnder(event.getX() - listView.getX(), event.getY() - listView.getY());
+                    m1TouchPosition = hit != null ? listView.getChildAdapterPosition(hit) : RecyclerListView.NO_POSITION;
+                    m1Pressed = !isEditing && m1TouchPosition >= 0 && m1TouchPosition < tabs.size()
+                            && !tabs.get(m1TouchPosition).isLocked;
+                    break;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    m1Pressed = false;
+                    m1TouchPosition = RecyclerListView.NO_POSITION;
+                    break;
+                default:
+                    break;
+            }
+            m1Glass.setBusy(m1Pressed || manualScrollingToPosition != -1);
+            invalidate();
         }
-        setBackground(blurredBackgroundDrawable = drawable);
+        final boolean handled = super.dispatchTouchEvent(event);
+        if (!handled && m1Pressed) {
+            m1Pressed = false;
+            m1Glass.setBusy(manualScrollingToPosition != -1);
+            invalidate();
+        }
+        return handled;
     }
 
     public void scrollToTab(Tab tab, int position) {
@@ -1551,11 +1622,12 @@ public class FilterTabsView extends FrameLayout {
 
     @Override
     protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
-        if (child == listView && jelly != null) {
-            drawJellyPlatter(canvas);
-        }
+        final boolean glass = child == listView && m1Glass != null && m1Glass.active()
+                && !isEditing && editingStartAnimationProgress == 0f;
+        if (glass) drawM1Selector(canvas);
         boolean result = super.drawChild(canvas, child, drawingTime);
-        if (child == listView && jelly == null) {
+        if (child == listView && !glass) {
+            if (m1Glass != null) m1Glass.resetMotion();
             drawSelector(canvas);
         }
         long newTime = SystemClock.elapsedRealtime();
@@ -1609,6 +1681,59 @@ public class FilterTabsView extends FrameLayout {
             invalidate();
         }
         return result;
+    }
+
+    private boolean m1TabBounds(int position, RectF out) {
+        RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
+        float center, width;
+        if (holder != null && holder.itemView instanceof TabView) {
+            final TabView v = (TabView) holder.itemView;
+            final float w = v.animateTabWidth ? lerp(v.animateFromTabWidth + dp(20), v.getMeasuredWidth(), v.changeProgress)
+                    : v.getMeasuredWidth();
+            center = v.getX() + w / 2f;
+            width = v.animateTabWidth ? lerp(v.animateFromTabWidth, v.tabWidth, v.changeProgress) : v.tabWidth;
+        } else {
+            // Project an off-screen tab using one real, visible anchor and relative adapter offsets.
+            final int anchor = layoutManager.findFirstVisibleItemPosition();
+            if (anchor == RecyclerListView.NO_POSITION || positionToWidth.indexOfKey(position) < 0) return false;
+            holder = listView.findViewHolderForAdapterPosition(anchor);
+            if (holder == null) return false;
+            width = positionToWidth.get(position);
+            final boolean reverse = (listView.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) ^ layoutManager.getReverseLayout();
+            final float delta = (positionToX.get(position) + width / 2f)
+                    - (positionToX.get(anchor) + positionToWidth.get(anchor) / 2f);
+            center = holder.itemView.getX() + holder.itemView.getWidth() / 2f + (reverse ? -delta : delta);
+        }
+        final float half = Math.max(dp(16), width) / 2f + dp(TAB_INTERNAL_PADDING) + additionalTabWidth / 2f;
+        final float cy = listView.getHeight() / 2f;
+        out.set(center - half, cy - dp(14), center + half, cy + dp(14));
+        listView.getMatrix().mapRect(out);
+        out.offset(listView.getLeft(), listView.getTop());
+        return true;
+    }
+
+    private void drawM1Selector(Canvas canvas) {
+        if (listView.getAlpha() <= 0 || !m1TabBounds(currentPosition, m1Target)) {
+            m1Glass.resetMotion();
+            return;
+        }
+        final boolean follow = manualScrollingToPosition >= 0 && m1TabBounds(manualScrollingToPosition, m1Next);
+        if (follow) {
+            final float p = animatingIndicatorProgress;
+            m1Target.set(lerp(m1Target.left, m1Next.left, p), lerp(m1Target.top, m1Next.top, p),
+                    lerp(m1Target.right, m1Next.right, p), lerp(m1Target.bottom, m1Next.bottom, p));
+        } else if (m1Pressed && m1TabBounds(m1TouchPosition, m1Next)) {
+            m1Target.set(m1Next);
+        }
+        canvas.save();
+        m1Viewport.set(0, 0, listView.getWidth(), listView.getHeight());
+        listView.getMatrix().mapRect(m1Viewport);
+        m1Viewport.offset(listView.getLeft(), listView.getTop());
+        canvas.clipRect(m1Viewport);
+        final int color = Theme.getColor(tabLineColorKey, resourcesProvider);
+        m1Glass.pill(canvas, m1Target.centerX(), m1Target.centerY(), m1Target.width() / 2f, m1Target.height() / 2f,
+                follow || m1Pressed, m1Pressed, color, listView.getAlpha() * .90f);
+        canvas.restore();
     }
 
     private void drawSelector(Canvas canvas) {
@@ -1665,21 +1790,6 @@ public class FilterTabsView extends FrameLayout {
                 counterVisible = tabView.tabCounterVisible;
             }
         }
-        if (jelly != null) {
-            if (indicatorWidth == 0) {
-                return;
-            }
-            // Neko Liquid Glass: the selector's box in this view, for the jelly lens
-            final float add = additionalTabWidth / 2f;
-            final float l = indicatorX - dp(TAB_INTERNAL_PADDING) - add;
-            final float r = indicatorX + indicatorWidth + dp(TAB_INTERNAL_PADDING) + add;
-            final float px = listView.getPivotX() + listView.getX();
-            final float sx = listView.getScaleX();
-            jellyTarget.set(px + (l - px) * sx + listView.getTranslationX(), height / 2f - dp(14),
-                px + (r - px) * sx + listView.getTranslationX(), height / 2f + dp(14));
-            jellyHasTarget = true;
-            return;
-        }
         if (indicatorWidth != 0) {
             canvas.save();
             canvas.translate(listView.getTranslationX(), 0);
@@ -1700,6 +1810,7 @@ public class FilterTabsView extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        if (m1Glass != null) m1Glass.dirty();
         clipPath.rewind();
         clipPath.addRoundRect(dp(9), dp(9), w - dp(9), h - dp(9),
             dp(16), dp(16), Path.Direction.CW);
@@ -1707,16 +1818,17 @@ public class FilterTabsView extends FrameLayout {
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
-        final long lguiT0 = jelly != null ? System.nanoTime() : 0;
         dispatchDrawImpl(canvas);
-        if (jelly != null) {
-            tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_TABS_VIEW, System.nanoTime() - lguiT0);
-        }
     }
 
     private void dispatchDrawImpl(@NonNull Canvas canvas) {
         canvas.save();
         canvas.clipPath(clipPath);
+        if (m1Glass != null && m1Glass.active()) {
+            final int pad = dp(6.666f);
+            m1Glass.track(canvas, pad, pad, getWidth() - pad, getHeight() - pad,
+                    Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), .95f);
+        }
         super.dispatchDraw(canvas);
         if (unreadOnlyBannerProgress > 0 && unreadOnlyBanner != null) {
             final int wasAlpha = Theme.dividerPaint.getAlpha();
@@ -1726,237 +1838,7 @@ public class FilterTabsView extends FrameLayout {
             Theme.dividerPaint.setAlpha(wasAlpha);
         }
         canvas.restore();
-        if (jelly != null) {
-            drawJellyLens(canvas);
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Nekogram Liquid Glass: FlClash NavigationDock lens on the folder tabs, the same
-    // JellyGlassIndicator springs and FlClashLens shader passes as the bottom main tabs bar
-    // (prism_ui, https://github.com/chen08209/prism_ui, GPL-3.0). Off => jelly == null.
-    // ---------------------------------------------------------------------------------------
-
-    // (Liquid Glass UI: the folder tabs are Tabs, whose lens is GlassLens: segmented)
-    private final JellyGlassIndicator jelly = NekoGlass.isActive() ? new JellyGlassIndicator(this, true) : null;
-    private final Object flclashLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && !jelly.isLgui() ? FlClashLens.create() : null;
-    // glass style "Liquid Glass UI": the lens of Tabs (GlassLens, tw.nekomimi.nekogram.glass.LguiTabLens.KIND_TABS)
-    private final Object lguiLens = jelly != null && android.os.Build.VERSION.SDK_INT >= 33 && jelly.isLgui() ? tw.nekomimi.nekogram.glass.LguiTabLens.create(tw.nekomimi.nekogram.glass.LguiTabLens.KIND_TABS) : null;
-    private final tw.nekomimi.nekogram.glass.LguiTabLens.LabelsPainter lguiLabelsPainter = c -> drawTabsMagnified(c, 1f);
-    private float lguiLastUp;
-    private int lguiLastSelected = -1;
-    private final RectF jellyTarget = new RectF();
-    private final RectF jellyRect = new RectF();
-    private boolean jellyHasTarget;
-    private boolean jellyTouching;
-    private boolean jellySwiping;
-    private float jellyDownX;
-    private boolean jellyWasFollowing;
-    private long jellyFollowEnd;
-
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (jelly != null) {
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    if (!isEditing && isEnabled()) {
-                        jellyTouching = true;
-                        jellyDownX = ev.getX();
-                        jelly.setPressed(true);
-                        invalidate();
-                    }
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (jellyTouching) {
-                        jellyTouching = false;
-                        if (!jellySwiping) {
-                            jelly.setPressed(false);
-                        }
-                        invalidate();
-                    }
-                    break;
-            }
-        }
-        return super.dispatchTouchEvent(ev);
-    }
-
-    /** The tab under x, in this view, as its selector box would be. */
-    private boolean jellyTabAt(float x, RectF out) {
-        for (int i = 0, N = listView.getChildCount(); i < N; i++) {
-            final View child = listView.getChildAt(i);
-            if (!(child instanceof TabView)) {
-                continue;
-            }
-            final float left = listView.getX() + listView.getTranslationX() + child.getX();
-            if (x >= left && x <= left + child.getWidth()) {
-                final TabView tab = (TabView) child;
-                final float w = Math.max(dp(16), tab.tabWidth) + dp(TAB_INTERNAL_PADDING) * 2 + additionalTabWidth;
-                final float cx = left + child.getWidth() / 2f;
-                out.set(cx - w / 2f, getMeasuredHeight() / 2f - dp(14), cx + w / 2f, getMeasuredHeight() / 2f + dp(14));
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void drawJellyPlatter(Canvas canvas) {
-        jellyHasTarget = false;
-        drawSelector(canvas); // fills jellyTarget
-        final boolean swiping = manualScrollingToPosition != -1;
-        if (swiping != jellySwiping) {
-            jellySwiping = swiping;
-            // a page swipe lifts the lens as a press does
-            if (swiping) {
-                jelly.setPressed(true);
-            } else if (!jellyTouching) {
-                jelly.setPressed(false);
-            }
-        }
-        if (!jellyHasTarget) {
-            return;
-        }
-        float cx = jellyTarget.centerX();
-        float w = jellyTarget.width();
-        int mode = JellyGlassIndicator.MODE_TRAVEL;
-        final long now = SystemClock.uptimeMillis();
-        if (swiping) {
-            mode = JellyGlassIndicator.MODE_FOLLOW;
-        } else if (jellyTouching && !animatingIndicator && jellyTabAt(jellyDownX, jellyRect)) {
-            cx = jellyRect.centerX();
-            w = jellyRect.width();
-        }
-        if (mode == JellyGlassIndicator.MODE_FOLLOW) {
-            jellyWasFollowing = true;
-        } else if (jellyWasFollowing) {
-            jellyWasFollowing = false;
-            jellyFollowEnd = now;
-        }
-        if (mode != JellyGlassIndicator.MODE_FOLLOW && now - jellyFollowEnd < 700) {
-            mode = JellyGlassIndicator.MODE_SETTLE;
-        }
-        jelly.setPitch(Math.max(dp(48), w));
-        jelly.setTarget(cx, w, mode);
-        jelly.step();
-        jelly.getRect(jellyRect, jellyTarget.centerY(), jellyTarget.height(), dp(FlClashLens.LENS_GROWTH_DP));
-        if (jellyRect.height() > getMeasuredHeight()) {
-            jellyRect.inset(0, (jellyRect.height() - getMeasuredHeight()) / 2f);
-        }
-        final float lift = jelly.getLift();
-        if (jelly.isLgui()) {
-            // GlassTabBar: a flat pill at rest; once the selection is up the lens draws it (over the tabs)
-            if (lguiLens == null || jelly.getClear() < 0.002f || ((tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens).isFailed()) {
-                NekoGlass.drawLguiPill(canvas, jellyRect, jellyRect.height() / 2f, NekoGlass.lguiPillColor(Theme.isCurrentThemeDark()), listView.getAlpha());
-            }
-            return;
-        }
-        if (lift < 1f) {
-            NekoGlass.drawPill(canvas, jellyRect, jellyRect.height() / 2f, Theme.getColor(tabLineColorKey, resourcesProvider), 0f, (1f - Math.max(0f, lift)) * listView.getAlpha());
-        }
-    }
-
-    private void drawJellyLens(Canvas canvas) {
-        if (jelly.isLgui()) {
-            final float up = jelly.getClear();
-            if (jellyHasTarget && up >= 0.002f && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
-                final long lensT0 = System.nanoTime();
-                android.os.Trace.beginSection("neko.lens.tabs");
-                try {
-                    drawLguiLens(canvas, up);
-                } finally {
-                    android.os.Trace.endSection();
-                }
-                tw.nekomimi.nekogram.glass.LguiDebug.time(tw.nekomimi.nekogram.glass.LguiDebug.T_LENS, System.nanoTime() - lensT0);
-            } else if (jellyHasTarget && android.os.Build.VERSION.SDK_INT >= 33 && lguiLens != null) {
-                warmLguiLens(canvas);
-            }
-            lguiLastUp = up;
-            return;
-        }
-        if (!jellyHasTarget || jelly.getLift() <= 0.004f || android.os.Build.VERSION.SDK_INT < 33 || flclashLens == null) {
-            return;
-        }
-        drawFlClashLens(canvas);
-    }
-
-    /** smart-42: the lens drawn once invisibly ~1 s after the tabs show, so the first tap does not compile its shader. */
-    @androidx.annotation.RequiresApi(api = 33)
-    private void warmLguiLens(Canvas canvas) {
-        try {
-            final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
-            final Drawable backdrop = getBackground();
-            if (backdrop == null || !canvas.isHardwareAccelerated() || !lens.wantsWarm(this)) {
-                return;
-            }
-            final boolean dark = Theme.isCurrentThemeDark();
-            final int w = getWidth(), h = getHeight();
-            lens.warm(canvas, w, h, jellyRect, jellyTarget.height(), dark, backdrop, 0, 0, w, h,
-                NekoGlass.lguiPillColor(dark), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000,
-                lguiLabelsPainter);
-            lens.invalidateLabels();
-            // smart-43: re-record next frame so the warmed (live, whole-width) lens node leaves this
-            // view's display list instead of being re-rendered with every backdrop change at rest
-            postInvalidateOnAnimation();
-        } catch (Throwable ignore) {
-        }
-    }
-
-    @androidx.annotation.RequiresApi(api = 33)
-    private void drawLguiLens(Canvas canvas, float up) {
-        final tw.nekomimi.nekogram.glass.LguiTabLens lens = (tw.nekomimi.nekogram.glass.LguiTabLens) lguiLens;
-        final Drawable backdrop = getBackground();
-        if (lens.isFailed() || backdrop == null || !canvas.isHardwareAccelerated()) {
-            return;
-        }
-        if (lguiLastUp < 0.002f || selectedTabId != lguiLastSelected) {
-            lens.invalidateLabels();
-            lguiLastSelected = selectedTabId;
-        }
-        final boolean dark = Theme.isCurrentThemeDark();
-        final int w = getWidth(), h = getHeight();
-        lens.draw(canvas, w, h, jellyRect, jellyTarget.height(), up, jelly.getLift(), dark, backdrop, 0, 0, w, h,
-            NekoGlass.lguiPillColor(dark), Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider) | 0xFF000000,
-            listView.getAlpha(), lguiLabelsPainter);
-    }
-
-    @androidx.annotation.RequiresApi(api = 33)
-    private void drawFlClashLens(Canvas canvas) {
-        final FlClashLens lens = (FlClashLens) flclashLens;
-        final Drawable backdrop = getBackground();
-        if (lens.isFailed() || backdrop == null || !canvas.isHardwareAccelerated()) {
-            return;
-        }
-        final float lift = jelly.getLift();
-        final float r = jellyRect.height() / 2f;
-        final boolean dark = Theme.isCurrentThemeDark();
-        final int w = getWidth(), h = getHeight();
-        lens.drawShadow(canvas, jellyRect, lift, dark);
-        if (!lens.drawGlass(canvas, w, h, jellyRect, r, lift, dark, backdrop, 0, 0, w, h)) {
-            return;
-        }
-        lens.drawContent(canvas, w, h, jellyRect, r, lift, dark,
-            Theme.getColor(tabLineColorKey, resourcesProvider), lensContentPainter);
-    }
-
-    private final FlClashLens.ContentPainter lensContentPainter = this::drawTabsMagnified;
-
-    /** _LensTint: every tab scaled about its own center. */
-    private void drawTabsMagnified(Canvas canvas, float magnify) {
-        canvas.save();
-        canvas.clipPath(clipPath);
-        canvas.translate(listView.getX() + listView.getTranslationX(), listView.getY());
-        for (int i = 0, N = listView.getChildCount(); i < N; i++) {
-            final View child = listView.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE || child.getWidth() <= 0) {
-                continue;
-            }
-            canvas.save();
-            canvas.translate(child.getX(), child.getY());
-            canvas.scale(magnify, magnify, child.getWidth() / 2f, child.getHeight() / 2f);
-            child.draw(canvas);
-            canvas.restore();
-        }
-        canvas.restore();
+        if (m1Glass != null && canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
     }
 
     private boolean bottomFilterTabs() {
@@ -1964,6 +1846,10 @@ public class FilterTabsView extends FrameLayout {
     }
 
     public void updateColors() {
+        if (m1Glass != null) {
+            m1Glass.refresh();
+            m1Glass.contentChanged();
+        }
         if (blurredBackgroundDrawable != null) {
             blurredBackgroundDrawable.updateColors();
         }
@@ -2092,6 +1978,7 @@ public class FilterTabsView extends FrameLayout {
             currentPosition = position;
             selectedTabId = id;
         }
+        if (m1Glass != null) m1Glass.setBusy(m1Pressed || manualScrollingToPosition != -1);
     }
 
     private int getChildWidth(TextView child) {
