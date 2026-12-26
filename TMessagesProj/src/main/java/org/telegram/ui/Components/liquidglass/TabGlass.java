@@ -18,6 +18,8 @@ import android.view.ViewTreeObserver;
 import org.telegram.messenger.LiteMode;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 
+import tw.nekomimi.nekogram.glass.LguiDebug;
+
 /** Per-view glass renderer. Owns the snapshot; never draws the window or reads GPU pixels. */
 public final class TabGlass {
     public interface Source { View get(); }
@@ -37,6 +39,12 @@ public final class TabGlass {
     private final Paint hud = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
     private final PillMotion motion = new PillMotion();
+    private final BarMotion barMotion;
+    private final BarMotion.Preset barPreset;
+    private final RectF barBox = new RectF(), barLensBox = new RectF();
+    private boolean frontStale, frontReady, frontTried;
+    private int frontW, frontH;
+    private float flashX, flashY;
     private final ViewTreeObserver.OnScrollChangedListener onScroll = this::dirty;
     private final Runnable warmup = this::refresh;
     private final Runnable capture = this::capture;
@@ -53,6 +61,8 @@ public final class TabGlass {
     public TabGlass(View owner, boolean bottom, Source source, Tone tone, Runnable onModeChanged) {
         this.owner = owner;
         this.bottom = bottom;
+        barPreset = bottom && !LguiDebug.get(LguiDebug.KEY_M2_LEGACY_MOTION) ? BarMotion.Preset.DEMO : BarMotion.Preset.M1;
+        barMotion = bottom ? new BarMotion() : null;
         this.source = source;
         this.tone = tone;
         this.onModeChanged = onModeChanged;
@@ -91,6 +101,8 @@ public final class TabGlass {
         if (hudRunning) Choreographer.getInstance().removeFrameCallback(tick);
         hudRunning = false;
         motion.reset();
+        if (barMotion != null) barMotion.reset();
+        frontReady = frontTried = false;
         capturedSource = null;
         renderer = null;
     }
@@ -103,7 +115,7 @@ public final class TabGlass {
                 && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR);
         if (next && renderer == null) {
             try {
-                renderer = new Renderer(density, dispersion);
+                renderer = new Renderer(density, dispersion, bottom);
                 fallbackTone = tone.get();
                 renderer.fallback(fallbackTone);
                 needsWarmLens = true;
@@ -217,14 +229,143 @@ public final class TabGlass {
 
     public void resetMotion() {
         motion.reset();
+        if (barMotion != null) barMotion.reset();
         if (animating) {
             animating = false;
             dirty();
         }
     }
 
+
+    public interface Foreground { void draw(Canvas canvas); }
+
+    public boolean demoBarMotion() { return barPreset == BarMotion.Preset.DEMO; }
+
+    public void invalidateBarForeground() { frontStale = true; }
+
+    public void stepBar(float selected, float selectedWidth, float center, float width,
+                        float l, float t, float r, float b, float restHeight, boolean follow, boolean down,
+                        boolean press, float fromX, float fromY, float touchX, float touchY) {
+        barBox.set(l, t, r, b);
+        final long now = System.nanoTime();
+        boolean enabled = animate && android.animation.ValueAnimator.areAnimatorsEnabled();
+        final boolean moving;
+        if (demoBarMotion()) {
+            moving = barMotion.update(now, (selected-l)/density, selectedWidth/density, restHeight/density,
+                    (center-l)/density, width/density, follow, down, press, enabled,
+                    barBox.width()/density, barBox.height()/density,
+                    (fromX-l)/density, (fromY-t)/density, (touchX-l)/density, (touchY-t)/density);
+            final float x = l + barMotion.center * density, y = barBox.centerY();
+            final float hx = barMotion.halfWidth * density, hy = barMotion.halfHeight * density;
+            barLensBox.set(x-hx, y-hy, x+hx, y+hy);
+        } else {
+            moving = motion.update(now, center, width/2, restHeight/2, follow, down, enabled, true, density);
+            final float y = barBox.centerY() - motion.elevation * 2 * density;
+            barLensBox.set(motion.center-motion.radiusX, y-motion.radiusY,
+                    motion.center+motion.radiusX, y+motion.radiusY);
+        }
+        if (press) { flashX = fromX; flashY = fromY; invalidateBarForeground(); }
+        if (moving) owner.postInvalidateOnAnimation();
+        else if (animating) dirty();
+        animating = moving;
+    }
+
+    public void transformBar(Canvas canvas) {
+        if (!demoBarMotion()) return;
+        canvas.translate(barMotion.dx*density, barMotion.dy*density);
+        canvas.scale(barMotion.sx, barMotion.sy, barBox.centerX(), barBox.centerY());
+    }
+
+    private float barUp() { return demoBarMotion() ? barMotion.up : motion.elevation; }
+
+    /** One immutable foreground texture per gesture, or when the bar's layout/theme changes.
+     * No page capture, View.draw or display-list re-record during drag frames. */
+    public boolean prepareBarForeground(Canvas canvas, Foreground painter) {
+        if (!active || renderer == null || !canvas.isHardwareAccelerated()) return false;
+        if (barUp() < .002f) return false;
+        int w = owner.getWidth(), h = owner.getHeight();
+        if (w <= 0 || h <= 0) return false;
+        if (frontStale || !frontTried || w != frontW || h != frontH) {
+            frontReady = false;
+            frontTried = true;
+            frontStale = false;
+            frontW = w;
+            frontH = h;
+            final float scale = Math.min(1, Math.min(2/density, 1024f/Math.max(w,h)));
+            Trace.beginSection("neko.glass.front");
+            try {
+                Bitmap image = Bitmap.createBitmap(extent(w*scale)+2, extent(h*scale)+2, Bitmap.Config.ARGB_8888);
+                Canvas dst = new Canvas(image);
+                dst.translate(1,1);
+                dst.scale(scale,scale);
+                painter.draw(dst);
+                renderer.barLens.setInputShader("front", Renderer.shader(image, 1/scale, 1/scale, -1/scale, -1/scale));
+                frontReady = true;
+            } catch (RuntimeException ex) {
+                android.util.Log.w("M2TabGlass", "Foreground unavailable; using flat pill for this gesture", ex);
+            } finally {
+                Trace.endSection();
+            }
+        }
+        return frontReady;
+    }
+
+    public boolean barCoversForeground(boolean front) { return front && barUp() >= .25f; }
+
+    private float barDark(int color) {
+        return .2126f*((color>>>16)&255) + .7152f*((color>>>8)&255) + .0722f*(color&255) < .5f*255 ? 1 : 0;
+    }
+
+    public void drawBarBase(Canvas canvas, int color, boolean hasPill, boolean front) {
+        final long start = System.nanoTime();
+        Trace.beginSection("neko.glass.record");
+        final float dark = barDark(color);
+        if (renderer != null && canvas.isHardwareAccelerated()) {
+            setBarUniforms(renderer.barTrack, dark);
+            canvas.drawRect(barBox.left-24*density, barBox.top-24*density,
+                    barBox.right+24*density, barBox.bottom+32*density, renderer.barTrackPaint);
+        } else {
+            drawFlat(canvas, barBox, Math.min(barBox.width(),barBox.height())/2, color, .96f);
+        }
+        if (hasPill) {
+            final float radius = Math.min(barLensBox.width(),barLensBox.height())/2;
+            drawFlat(canvas, barLensBox, radius, 0xff000000, (dark > 0 ? .34f : .075f)*(1-(front ? barUp() : 0)));
+        }
+        Trace.endSection();
+        LguiDebug.time(LguiDebug.T_BAR_DRAW, System.nanoTime() - start);
+    }
+
+    public void drawBarLens(Canvas canvas, int color, boolean front) {
+        if (!active || renderer == null || !canvas.isHardwareAccelerated() || !front && !needsWarmLens) return;
+        final long start = System.nanoTime();
+        Trace.beginSection("neko.lens.bar");
+        final float dark = barDark(color), up = front ? barUp() : .002f;
+        final RuntimeShader shader = renderer.barLens;
+        setBarUniforms(shader, dark);
+        shader.setFloatUniform("lensBox", barLensBox.centerX(), barLensBox.centerY(), barLensBox.width()/2, barLensBox.height()/2);
+        shader.setFloatUniform("optical", up, front ? (demoBarMotion() ? barMotion.size : motion.elevation) : 0,
+                dispersion ? 1 : 0, front ? Math.min(1, up/.25f) : .002f);
+        shader.setFloatUniform("restInk", 0, 0, 0, (dark > 0 ? .34f : .075f)*(1-up));
+        canvas.drawRect(barLensBox.left-2*density, barLensBox.top-3*density,
+                barLensBox.right+2*density, barLensBox.bottom+20*density, renderer.barLensPaint);
+        needsWarmLens = false;
+        Trace.endSection();
+        LguiDebug.time(LguiDebug.T_LENS_BAR, System.nanoTime() - start);
+    }
+
+    private void setBarUniforms(RuntimeShader s, float dark) {
+        float sx = barMotion.sx, sy = barMotion.sy;
+        s.setFloatUniform("trackBox", barBox.centerX(), barBox.centerY(), barBox.width()/2, barBox.height()/2);
+        s.setFloatUniform("world", sx, sy, barBox.centerX()*(1-sx)+barMotion.dx*density,
+                barBox.centerY()*(1-sy)+barMotion.dy*density);
+        s.setFloatUniform("glow", flashX, flashY, barBox.height()*barMotion.reach, barMotion.flash);
+        s.setFloatUniform("dark", dark);
+    }
+
+        if (bottom || !active || r <= l || b <= t || alpha <= 0) return;
+
     public void track(Canvas canvas, float l, float t, float r, float b, int color, float alpha) {
-        if (!active || r <= l || b <= t || alpha <= 0) return;
+        if (bottom || !active || r <= l || b <= t || alpha <= 0) return;
         final long start = showHud ? System.nanoTime() : 0;
         shape.set(l, t, r, b);
         final float rad = Math.min(Math.min(r - l, b - t) / 2f, bottom ? Float.MAX_VALUE : 18 * density);
@@ -235,7 +376,7 @@ public final class TabGlass {
 
     public void pill(Canvas canvas, float center, float y, float halfWidth, float halfHeight,
                      boolean follow, boolean down, int color, float alpha) {
-        if (!active || halfWidth <= 0 || halfHeight <= 0 || alpha <= 0) return;
+        if (bottom || !active || halfWidth <= 0 || halfHeight <= 0 || alpha <= 0) return;
         final long now = System.nanoTime();
         final boolean moving = motion.update(now, center, halfWidth, halfHeight, follow, down, animate, bottom, density);
         if (moving) owner.postInvalidateOnAnimation();
@@ -309,17 +450,33 @@ public final class TabGlass {
 
     @TargetApi(33)
     private static final class Renderer {
-        final RuntimeShader track = new RuntimeShader(GlassShaders.TRACK);
-        final RuntimeShader lens = new RuntimeShader(GlassShaders.LENS);
-        final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Paint lensPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RuntimeShader track, lens;
+        final Paint trackPaint, lensPaint;
+        final RuntimeShader barTrack, barLens;
+        final Paint barTrackPaint, barLensPaint;
 
-        Renderer(float density, boolean split) {
-            track.setFloatUniform("density", density);
-            lens.setFloatUniform("density", density);
-            lens.setFloatUniform("dispersion", split ? .85f : 0);
-            trackPaint.setShader(track);
-            lensPaint.setShader(lens);
+        Renderer(float density, boolean split, boolean bottom) {
+            track = bottom ? null : new RuntimeShader(GlassShaders.TRACK);
+            lens = bottom ? null : new RuntimeShader(GlassShaders.LENS);
+            trackPaint = bottom ? null : new Paint(Paint.ANTI_ALIAS_FLAG);
+            lensPaint = bottom ? null : new Paint(Paint.ANTI_ALIAS_FLAG);
+            barTrack = bottom ? new RuntimeShader(BarShaders.TRACK) : null;
+            barLens = bottom ? new RuntimeShader(BarShaders.LENS) : null;
+            barTrackPaint = bottom ? new Paint() : null;
+            barLensPaint = bottom ? new Paint() : null;
+            if (bottom) {
+                barTrack.setFloatUniform("density", density);
+                barLens.setFloatUniform("density", density);
+                barTrackPaint.setShader(barTrack);
+                barLensPaint.setShader(barLens);
+                barLens.setInputShader("front", shader(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888), 1, 1, 0, 0));
+            } else {
+                track.setFloatUniform("density", density);
+                lens.setFloatUniform("density", density);
+                lens.setFloatUniform("dispersion", split ? .85f : 0);
+                trackPaint.setShader(track);
+                lensPaint.setShader(lens);
+            }
         }
 
         void fallback(int color) {
@@ -332,9 +489,16 @@ public final class TabGlass {
             BitmapShader image = shader(bitmap, scale, scale, dx, dy);
             BitmapShader mip = shader(coarse, scale * bitmap.getWidth() / coarse.getWidth(),
                     scale * bitmap.getHeight() / coarse.getHeight(), dx, dy);
-            track.setInputShader("mip", mip);
-            lens.setInputShader("image", image);
-            lens.setInputShader("mip", mip);
+            if (barTrack != null) {
+                barTrack.setInputShader("image", image);
+                barTrack.setInputShader("mip", mip);
+                barLens.setInputShader("image", image);
+                barLens.setInputShader("mip", mip);
+            } else {
+                track.setInputShader("mip", mip);
+                lens.setInputShader("image", image);
+                lens.setInputShader("mip", mip);
+            }
         }
 
         private static BitmapShader shader(Bitmap bitmap, float sx, float sy, float dx, float dy) {
