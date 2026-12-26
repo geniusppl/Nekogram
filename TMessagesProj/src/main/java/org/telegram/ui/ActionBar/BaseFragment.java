@@ -1604,6 +1604,12 @@ public abstract class BaseFragment {
 
     private ViewGroup listViewForSimpleGlass;
 
+    /** The content list only, without this fragment's glass chrome. */
+    @Nullable
+    public final View getSimpleGlassContentView() {
+        return listViewForSimpleGlass;
+    }
+
     @Nullable
     protected RecyclerListView getListViewForSimpleGlass() {
         return null;
