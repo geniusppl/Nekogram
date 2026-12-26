@@ -60,10 +60,11 @@ public class NekoConfig {
     public static final int CAMERA_FRONT = 0;
     public static final int CAMERA_REAR = 1;
     public static final int CAMERA_ASK = 2;
+    public static final int CAMERA_LAST = 3;
 
     private static final Object sync = new Object();
 
-    public static int cameraInVideoMessages = CAMERA_FRONT;
+    public static int cameraInVideoMessages = CAMERA_LAST;
     public static int doubleTapInAction = DOUBLE_TAP_ACTION_REACTION;
     public static int doubleTapOutAction = DOUBLE_TAP_ACTION_REACTION;
     public static int downloadSpeedBoost = BOOST_NONE;
@@ -84,7 +85,6 @@ public class NekoConfig {
     public static boolean autoTranslate = true;
     public static boolean bottomFilterTabs = false;
     public static boolean confirmAVMessage = false;
-    public static boolean disableAppBarShadow = false;
     public static boolean disableGreetingSticker = false;
     public static boolean disableInstantCamera = false;
     public static boolean disableJumpToNextChannel = false;
@@ -100,11 +100,12 @@ public class NekoConfig {
     public static boolean hideBottomNavigationBar = false;
     public static boolean hideChannelBottomButtons = false;
     public static boolean hideKeyboardOnChatScroll = false;
+    public static boolean hideNewsForYou = true;
+    public static boolean hideNewsFromNav = false;
     public static boolean hideStories = false;
     public static boolean hideTimeOnSticker = false;
     public static boolean ignoreBlocked = false;
     public static boolean ignoreContentRestriction = false;
-    public static boolean keepFormatting = true;
     public static boolean localCustomEmoji = false;
     public static boolean mapDriftingFix = false;
     public static boolean markdownParseLinks = true;
@@ -172,7 +173,7 @@ public class NekoConfig {
             }
             userMcc = ApplicationLoader.applicationContext.getResources().getConfiguration().mcc;
 
-            cameraInVideoMessages = preferences.getInt("cameraInVideoMessages", CAMERA_FRONT);
+            cameraInVideoMessages = preferences.getInt("cameraInVideoMessages", CAMERA_LAST);
             doubleTapInAction = preferences.getInt("doubleTapAction", DOUBLE_TAP_ACTION_REACTION);
             doubleTapOutAction = preferences.getInt("doubleTapOutAction", DOUBLE_TAP_ACTION_REACTION);
             downloadSpeedBoost = preferences.getInt("downloadSpeedBoost2", BOOST_NONE);
@@ -191,7 +192,6 @@ public class NekoConfig {
             autoTranslate = preferences.getBoolean("autoTranslate", true);
             bottomFilterTabs = preferences.getBoolean("bottomFilterTabs", false);
             confirmAVMessage = preferences.getBoolean("confirmAVMessage", false);
-            disableAppBarShadow = preferences.getBoolean("disableAppBarShadow", false);
             disableGreetingSticker = preferences.getBoolean("disableGreetingSticker", false);
             disableInstantCamera = preferences.getBoolean("disableInstantCamera", false);
             disableJumpToNextChannel = preferences.getBoolean("disableJumpToNextChannel", false);
@@ -207,11 +207,12 @@ public class NekoConfig {
             hideBottomNavigationBar = preferences.getBoolean("hideBottomNavigationBar", false);
             hideChannelBottomButtons = preferences.getBoolean("hideChannelBottomButtons", false);
             hideKeyboardOnChatScroll = preferences.getBoolean("hideKeyboardOnChatScroll", false);
+            hideNewsForYou = preferences.getBoolean("hideNewsForYou", true);
+            hideNewsFromNav = preferences.getBoolean("hideNewsFromNav", false);
             hideStories = preferences.getBoolean("hideStories", false);
             hideTimeOnSticker = preferences.getBoolean("hideTimeOnSticker", false);
             ignoreBlocked = preferences.getBoolean("ignoreBlocked2", false);
             ignoreContentRestriction = preferences.getBoolean("ignoreContentRestriction", false);
-            keepFormatting = preferences.getBoolean("keepFormatting", true);
             localCustomEmoji = preferences.getBoolean("localCustomEmoji", false);
             mapDriftingFix = preferences.getBoolean("mapDriftingFix", userMcc == 460);
             markdownParseLinks = preferences.getBoolean("markdownParseLinks", true);
@@ -265,7 +266,7 @@ public class NekoConfig {
     public static String exportConfigs() {
         var object = new JsonObject();
         if (preferences.contains("cameraInVideoMessages")) {
-            object.addProperty("cameraInVideoMessages", preferences.getInt("cameraInVideoMessages", CAMERA_FRONT));
+            object.addProperty("cameraInVideoMessages", preferences.getInt("cameraInVideoMessages", CAMERA_LAST));
         }
         if (preferences.contains("doubleTapAction")) {
             object.addProperty("doubleTapAction", preferences.getInt("doubleTapAction", DOUBLE_TAP_ACTION_REACTION));
@@ -321,9 +322,6 @@ public class NekoConfig {
         if (preferences.contains("confirmAVMessage")) {
             object.addProperty("confirmAVMessage", preferences.getBoolean("confirmAVMessage", false));
         }
-        if (preferences.contains("disableAppBarShadow")) {
-            object.addProperty("disableAppBarShadow", preferences.getBoolean("disableAppBarShadow", false));
-        }
         if (preferences.contains("disableGreetingSticker")) {
             object.addProperty("disableGreetingSticker", preferences.getBoolean("disableGreetingSticker", false));
         }
@@ -369,6 +367,12 @@ public class NekoConfig {
         if (preferences.contains("hideKeyboardOnChatScroll")) {
             object.addProperty("hideKeyboardOnChatScroll", preferences.getBoolean("hideKeyboardOnChatScroll", false));
         }
+        if (preferences.contains("hideNewsForYou")) {
+            object.addProperty("hideNewsForYou", preferences.getBoolean("hideNewsForYou", true));
+        }
+        if (preferences.contains("hideNewsFromNav")) {
+            object.addProperty("hideNewsFromNav", preferences.getBoolean("hideNewsFromNav", false));
+        }
         if (preferences.contains("hideStories")) {
             object.addProperty("hideStories", preferences.getBoolean("hideStories", false));
         }
@@ -380,9 +384,6 @@ public class NekoConfig {
         }
         if (preferences.contains("ignoreContentRestriction")) {
             object.addProperty("ignoreContentRestriction", preferences.getBoolean("ignoreContentRestriction", false));
-        }
-        if (preferences.contains("keepFormatting")) {
-            object.addProperty("keepFormatting", preferences.getBoolean("keepFormatting", true));
         }
         if (preferences.contains("localCustomEmoji")) {
             object.addProperty("localCustomEmoji", preferences.getBoolean("localCustomEmoji", false));
@@ -581,9 +582,6 @@ public class NekoConfig {
         if (object.has("confirmAVMessage")) {
             editor.putBoolean("confirmAVMessage", object.get("confirmAVMessage").getAsBoolean());
         }
-        if (object.has("disableAppBarShadow")) {
-            editor.putBoolean("disableAppBarShadow", object.get("disableAppBarShadow").getAsBoolean());
-        }
         if (object.has("disableGreetingSticker")) {
             editor.putBoolean("disableGreetingSticker", object.get("disableGreetingSticker").getAsBoolean());
         }
@@ -629,6 +627,12 @@ public class NekoConfig {
         if (object.has("hideKeyboardOnChatScroll")) {
             editor.putBoolean("hideKeyboardOnChatScroll", object.get("hideKeyboardOnChatScroll").getAsBoolean());
         }
+        if (object.has("hideNewsForYou")) {
+            editor.putBoolean("hideNewsForYou", object.get("hideNewsForYou").getAsBoolean());
+        }
+        if (object.has("hideNewsFromNav")) {
+            editor.putBoolean("hideNewsFromNav", object.get("hideNewsFromNav").getAsBoolean());
+        }
         if (object.has("hideStories")) {
             editor.putBoolean("hideStories", object.get("hideStories").getAsBoolean());
         }
@@ -640,9 +644,6 @@ public class NekoConfig {
         }
         if (object.has("ignoreContentRestriction")) {
             editor.putBoolean("ignoreContentRestriction", object.get("ignoreContentRestriction").getAsBoolean());
-        }
-        if (object.has("keepFormatting")) {
-            editor.putBoolean("keepFormatting", object.get("keepFormatting").getAsBoolean());
         }
         if (object.has("localCustomEmoji")) {
             editor.putBoolean("localCustomEmoji", object.get("localCustomEmoji").getAsBoolean());
@@ -872,11 +873,6 @@ public class NekoConfig {
         preferences.edit().putBoolean("confirmAVMessage", confirmAVMessage).apply();
     }
 
-    public static void toggleDisableAppBarShadow() {
-        disableAppBarShadow = !disableAppBarShadow;
-        preferences.edit().putBoolean("disableAppBarShadow", disableAppBarShadow).apply();
-    }
-
     public static void toggleDisableGreetingSticker() {
         disableGreetingSticker = !disableGreetingSticker;
         preferences.edit().putBoolean("disableGreetingSticker", disableGreetingSticker).apply();
@@ -952,6 +948,16 @@ public class NekoConfig {
         preferences.edit().putBoolean("hideKeyboardOnChatScroll", hideKeyboardOnChatScroll).apply();
     }
 
+    public static void toggleHideNewsForYou() {
+        hideNewsForYou = !hideNewsForYou;
+        preferences.edit().putBoolean("hideNewsForYou", hideNewsForYou).apply();
+    }
+
+    public static void toggleHideNewsFromNav() {
+        hideNewsFromNav = !hideNewsFromNav;
+        preferences.edit().putBoolean("hideNewsFromNav", hideNewsFromNav).apply();
+    }
+
     public static void toggleHideStories() {
         hideStories = !hideStories;
         preferences.edit().putBoolean("hideStories", hideStories).apply();
@@ -970,11 +976,6 @@ public class NekoConfig {
     public static void toggleIgnoreContentRestriction() {
         ignoreContentRestriction = !ignoreContentRestriction;
         preferences.edit().putBoolean("ignoreContentRestriction", ignoreContentRestriction).apply();
-    }
-
-    public static void toggleKeepFormatting() {
-        keepFormatting = !keepFormatting;
-        preferences.edit().putBoolean("keepFormatting", keepFormatting).apply();
     }
 
     public static void toggleLocalCustomEmoji() {
