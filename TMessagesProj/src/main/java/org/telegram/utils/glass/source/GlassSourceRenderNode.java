@@ -221,6 +221,11 @@ public final class GlassSourceRenderNode implements GlassSource, BlurredBackgrou
      * smart-44: like {@link #drawDownsampled} but the page's raw capture (no pre-blurred copies) into
      * `canvas`, clipped to the bounds plus `outset` px; false when this source has no such capture.
      */
+    /** smart-46: {@link #drawRawDownsampled} would draw (a noise suppressor, no capture canvas). */
+    public boolean hasRawCapture() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scrollableNoiseSuppressor != null && glassCaptureSourceCanvas == null && !inRecording;
+    }
+
     public boolean drawRawDownsampled(@NonNull Canvas canvas, @NonNull RectF boundsRelativeRoot, int targetDownsample, float targetOriginX, float targetOriginY, float outset) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableNoiseSuppressor == null || glassCaptureSourceCanvas != null || inRecording || !canvas.isHardwareAccelerated()) {
             return false;
@@ -233,6 +238,27 @@ public final class GlassSourceRenderNode implements GlassSource, BlurredBackgrou
         scrollableNoiseSuppressor.drawInlineRaw(canvas);
         canvas.restore();
         return true;
+    }
+
+    /**
+     * smart-46: a cheap stand-in for this source over one small region (the bottom bar): the parts
+     * under it only, each clipped to the region. pass 0 = everything drawn as is (background, pages
+     * without a raw capture, under-sources), pass 1 = the raw captures that want the x3 saturation.
+     * Coordinates are this source's own; returns false when it cannot (the caller draws the source).
+     */
+    public interface RawRegion {
+        boolean drawRawRegion(@NonNull Canvas canvas, @NonNull RectF region, int pass);
+    }
+
+    private RawRegion rawRegion;
+
+    public void setRawRegion(@Nullable RawRegion rawRegion) {
+        this.rawRegion = rawRegion;
+    }
+
+    @Nullable
+    public RawRegion getRawRegion() {
+        return rawRegion;
     }
 
     @Nullable

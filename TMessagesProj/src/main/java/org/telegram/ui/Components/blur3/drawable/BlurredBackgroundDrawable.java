@@ -748,6 +748,46 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
      */
     private boolean lguiBar;
 
+    /**
+     * smart-46: the bottom bar (and its lens backdrop) read only the strip under them from a source
+     * with a {@link org.telegram.utils.glass.source.GlassSourceRenderNode.RawRegion} (small raw node at
+     * a quarter of the px, x3 saturation as its layer paint; the glass' frost does the blur) instead
+     * of the whole pages' glass sources by reference; and while held (a bottom-tab switch) the last
+     * record is kept and taken again once when released.
+     */
+    private boolean rawRegionSampling;
+    private boolean backdropHold;
+
+    public void setRawRegionSampling(boolean sampling) {
+        if (rawRegionSampling != sampling) {
+            rawRegionSampling = sampling;
+            if (impl != null) {
+                impl.invalidate();
+            }
+            invalidateSelf();
+        }
+    }
+
+    /** smart-46: the strip a raw-region glass reads changed (pages moved/replaced, theme): taken again. */
+    public void invalidateRawRegion() {
+        if (rawRegionSampling && renderNodeImpl != null) {
+            renderNodeImpl.invalidate();
+            invalidateSelf();
+        }
+    }
+
+    public void setBackdropHold(boolean hold) {
+        if (backdropHold != hold) {
+            backdropHold = hold;
+            if (!hold) {
+                if (renderNodeImpl != null) {
+                    renderNodeImpl.invalidate();
+                }
+                invalidateSelf();
+            }
+        }
+    }
+
     public void setLguiFloating(boolean floating) {
         if (floating && !lguiBar) {
             lguiBar = true;
@@ -1477,6 +1517,13 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         @Override
         void record() {
+            if (backdropHold && lastRecordCheap && renderNode.hasDisplayList()
+                && boundProps.boundsWithPadding.width() == lguiLastW && boundProps.boundsWithPadding.height() == lguiLastH) {
+                // smart-46: a bottom-tab switch: the last strip is kept, taken again once when it ends
+                invalidated = true;
+                tw.nekomimi.nekogram.glass.LguiDebug.barFrozen++;
+                return;
+            }
             invalidated = false;
             if (liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffectBar != lguiBar) {
                 renderNodeFill.setRenderEffect(null);
@@ -1589,7 +1636,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 final long tl = System.nanoTime();
                 // Liquid Glass UI: the page's picture as a mip chain, the glass read from it
                 liquidGlassEffect.recordLgui(pc -> {
-                    if (lguiScale > 1f) {
+                    if (downsample <= 1 && drawRawRegionCheap(pc, lguiScale > 1f ? lguiScale : 1f, sL, sT, sR, sB)) {
+                        // smart-46: bottom bar over the raw strip under it (see drawRawRegionCheap)
+                    } else if (lguiScale > 1f) {
                         pc.save();
                         pc.scale(1f / lguiScale, 1f / lguiScale);
                         pc.translate(-sL, -sT);
@@ -1616,7 +1665,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 }
             } else {
             c = renderNodeFill.beginRecording();
-            if (downsample > 1) {
+            if (downsample <= 1 && drawRawRegionCheap(c, 1f, sL, sT, sR, sB)) {
+                // smart-46: the bar's lens backdrop over the raw strip
+            } else if (downsample > 1) {
                 sourceBounds.set(sL, sT, sR, sB);
                 ((GlassFadeBlurredDrawable.GlassFadeDownsampledSource) source).drawDownsampled(c, sourceBounds, downsample, originX, originY);
             } else {
@@ -1653,6 +1704,73 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
          */
         private RenderNode tabRawNode;
         private Paint tabRawPaint;
+
+        private RenderNode barRawNode;
+        private final RectF barRawRegion = new RectF();
+        private boolean lastRecordCheap;
+        private static final int BAR_RAW_DS = 4;
+
+        /** smart-46: see {@link #rawRegionSampling}. `scale` = source px per canvas px. */
+        private boolean drawRawRegionCheap(Canvas pc, float scale, float sL, float sT, float sR, float sB) {
+            lastRecordCheap = false;
+            if (Build.VERSION.SDK_INT < 33 || !rawRegionSampling || !(source instanceof org.telegram.utils.glass.source.GlassSourceRenderNode)
+                || !tw.nekomimi.nekogram.glass.LguiDebug.barCheapOn() || !pc.isHardwareAccelerated()
+                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                return false;
+            }
+            final org.telegram.utils.glass.source.GlassSourceRenderNode.RawRegion rr = ((org.telegram.utils.glass.source.GlassSourceRenderNode) source).getRawRegion();
+            if (rr == null) {
+                return false;
+            }
+            barRawRegion.set(sL, sT, sR, sB);
+            pc.save();
+            pc.scale(1f / scale, 1f / scale);
+            pc.translate(-sL, -sT);
+            pc.clipRect(sL, sT, sR, sB);
+            final boolean ok;
+            try {
+                ok = rr.drawRawRegion(pc, barRawRegion, 0);
+            } finally {
+                pc.restore();
+            }
+            if (!ok) {
+                return false;
+            }
+            if (barRawNode == null) {
+                barRawNode = new RenderNode("nekoBarRaw");
+                if (tabRawPaint == null) {
+                    tabRawPaint = new Paint();
+                    final android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+                    cm.setSaturation(3f);
+                    tabRawPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+                }
+                barRawNode.setUseCompositingLayer(true, tabRawPaint);
+            }
+            final int w = Math.max(1, (int) Math.ceil((sR - sL) / BAR_RAW_DS));
+            final int h = Math.max(1, (int) Math.ceil((sB - sT) / BAR_RAW_DS));
+            barRawNode.setPosition(0, 0, w, h);
+            final android.graphics.RecordingCanvas rc = barRawNode.beginRecording(w, h);
+            boolean any = false;
+            try {
+                rc.scale(1f / BAR_RAW_DS, 1f / BAR_RAW_DS);
+                rc.translate(-sL, -sT);
+                rc.clipRect(sL, sT, sR, sB);
+                any = rr.drawRawRegion(rc, barRawRegion, 1);
+            } finally {
+                barRawNode.endRecording();
+            }
+            if (any) {
+                pc.save();
+                pc.scale(BAR_RAW_DS / scale, BAR_RAW_DS / scale);
+                pc.drawRenderNode(barRawNode);
+                pc.restore();
+            } else {
+                barRawNode.discardDisplayList();
+            }
+            lastRecordCheap = true;
+            tw.nekomimi.nekogram.glass.LguiDebug.barCheapRec++;
+            return true;
+        }
 
         private boolean drawTabTrackCheap(Canvas pc, int downsample, float originX, float originY) {
             if (Build.VERSION.SDK_INT < 33 || !(source instanceof org.telegram.utils.glass.source.GlassSourceRenderNode)
@@ -1776,6 +1894,9 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             renderNodeFill.discardDisplayList();
             if (tabRawNode != null) {
                 tabRawNode.discardDisplayList();
+            }
+            if (barRawNode != null) {
+                barRawNode.discardDisplayList();
             }
             tw.nekomimi.nekogram.glass.LguiBackdrop.unwatch(lguiBackdropWatcher);
             org.telegram.messenger.AndroidUtilities.cancelRunOnUIThread(lguiRetake);

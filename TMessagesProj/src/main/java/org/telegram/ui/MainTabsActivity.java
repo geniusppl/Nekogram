@@ -163,6 +163,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         super();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             iBlur3SourceTabGlass = createTabSource(false);
+            iBlur3SourceTabGlass.setRawRegion(this::blur3_drawRawRegion);
             iBlur3SourceTabFrosted = createTabSource(true);
         } else {
             iBlur3SourceTabGlass = null;
@@ -223,6 +224,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
             @Override
             public void renderNodeUpdateDisplayList(Canvas canvas) {
+                if (!frosted) {
+                    blur3_rawRegionDirty = true;
+                }
                 final int width = fragmentView.getMeasuredWidth();
                 final int height = fragmentView.getMeasuredHeight();
 
@@ -444,6 +448,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsViewBackground = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider));
         tabsViewBackground.setRadius(dp(DialogsActivity.MAIN_TABS_HEIGHT / 2f));
         tabsViewBackground.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN - 0.334f));
+        tabsViewBackground.setRawRegionSampling(true);
         tabsView.setBackground(tabsViewBackground);
         if (tabsView.hasJelly()) {
             // Neko Liquid Glass: the clear lens (FlClash) bends the bar's backdrop over the whole tabs view
@@ -451,6 +456,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             final BlurredBackgroundDrawable lensBackdrop = iBlur3FactoryGlass.create(tabsView, BlurredBackgroundProviderImpl.mainTabs(resourceProvider));
             lensBackdrop.setRadius(0);
             lensBackdrop.setPadding(0);
+            lensBackdrop.setRawRegionSampling(true);
             tabsView.setLensBackdrop(lensBackdrop);
             iBlur3FactoryGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
         }
@@ -813,6 +819,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             selectTab(viewPager.getCurrentPosition(), true);
             setGestureSelectedOverride(0, false);
         }
+        blur3_setBarHeld(false);
         blur3_invalidateBlur();
         tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
 
@@ -847,6 +854,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         checkUi_fadeView();
+        blur3_setBarHeld(true);
         blur3_invalidateBlur();
         // Nekogram, Liquid Glass UI: another page slides under the tab bar, its picture is taken again
         tw.nekomimi.nekogram.glass.LguiBackdrop.backdropChanged();
@@ -1406,6 +1414,100 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private final RectF fragmentPosition = new RectF();
+
+    /*
+     * smart-46 (smart-45 HUD: every bottom-tab switch froze ~4 s, WORST issue ~1.4 s with only
+     * barDraw): the bar's glass (and its lens backdrop) read this source by reference = every page's
+     * whole glass source (the chat list's blurred noise-suppressor copies, both pages while sliding),
+     * re-issued inside the bar's mip chain + shader each frame. Now they read only the strip under
+     * the bar (see BlurredBackgroundDrawable.drawRawRegionCheap), and keep it during the switch.
+     */
+    private boolean blur3_rawRegionDirty;
+    private boolean blur3_barHeld;
+    private final Runnable blur3_barRelease = () -> blur3_setBarHeld(false);
+    private final RectF rawPagePosition = new RectF();
+    private final RectF rawPageRegion = new RectF();
+
+    private boolean blur3_drawRawRegion(Canvas canvas, RectF region, int pass) {
+        if (fragmentView == null || contentView == null) {
+            return false;
+        }
+        if (pass == 0) {
+            canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        }
+        boolean any = false;
+        final float outset = dp(4);
+        for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
+            final BaseFragment fragment = fragmentsArr.valueAt(a).fragment;
+            if (fragment.fragmentView == null || !(fragment instanceof TabFragmentDelegate)) {
+                continue;
+            }
+            if (!ViewPositionWatcher.computeRectInParent(fragment.fragmentView, contentView, rawPagePosition)) {
+                continue;
+            }
+            if (rawPagePosition.right <= region.left || rawPagePosition.left >= region.right
+                || rawPagePosition.right <= 0 || rawPagePosition.left >= fragmentView.getMeasuredWidth()) {
+                continue;
+            }
+            final GlassSourceRenderNode pageSource = ((TabFragmentDelegate) fragment).getGlassSource();
+            if (pageSource == null) {
+                continue;
+            }
+            rawPageRegion.set(region);
+            rawPageRegion.offset(-rawPagePosition.left, -rawPagePosition.top);
+            canvas.save();
+            canvas.translate(rawPagePosition.left, rawPagePosition.top);
+            try {
+                final boolean raw = pageSource.hasRawCapture();
+                if (pass == 0) {
+                    if (!raw) {
+                        pageSource.draw(canvas, rawPageRegion.left - outset, rawPageRegion.top - outset, rawPageRegion.right + outset, rawPageRegion.bottom + outset);
+                    } else if (pageSource.getUnderSource() != null) {
+                        pageSource.getUnderSource().draw(canvas, rawPageRegion.left - outset, rawPageRegion.top - outset, rawPageRegion.right + outset, rawPageRegion.bottom + outset);
+                    }
+                } else if (raw) {
+                    any |= pageSource.drawRawDownsampled(canvas, rawPageRegion, 1, 0, 0, outset);
+                }
+            } finally {
+                canvas.restore();
+            }
+        }
+        return pass == 0 || any;
+    }
+
+    private void blur3_setBarHeld(boolean held) {
+        if (blur3_barHeld == held) {
+            return;
+        }
+        blur3_barHeld = held;
+        // a failsafe: never kept longer than 1.5 s (a long drag takes it again once, then keeps it)
+        AndroidUtilities.cancelRunOnUIThread(blur3_barRelease);
+        if (held) {
+            AndroidUtilities.runOnUIThread(blur3_barRelease, 1500);
+        }
+        if (tabsViewBackground != null) {
+            tabsViewBackground.setBackdropHold(held);
+        }
+        if (tabsView != null && tabsView.getLensBackdrop() instanceof BlurredBackgroundDrawable) {
+            ((BlurredBackgroundDrawable) tabsView.getLensBackdrop()).setBackdropHold(held);
+        }
+        if (!held && tabsView != null) {
+            tabsView.invalidate();
+        }
+    }
+
+    private void blur3_invalidateRawRegion() {
+        if (!blur3_rawRegionDirty) {
+            return;
+        }
+        blur3_rawRegionDirty = false;
+        if (tabsViewBackground != null) {
+            tabsViewBackground.invalidateRawRegion();
+        }
+        if (tabsView != null && tabsView.getLensBackdrop() instanceof BlurredBackgroundDrawable) {
+            ((BlurredBackgroundDrawable) tabsView.getLensBackdrop()).invalidateRawRegion();
+        }
+    }
     private final RectF tabsCapturePosition = new RectF();
     private final Runnable onFragmentGlassCaptured = this::blur3_onFragmentGlassCaptured;
 
@@ -1460,6 +1562,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             source.setSize(width, height);
             source.updateDisplayListIfNeeded();
         }
+        blur3_invalidateRawRegion();
     }
 
     private void blur3_updateFadeColors() {
