@@ -133,6 +133,22 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private boolean hasGestureSelectedOverride;
     private float gestureSelectedOverride;
     private boolean skipDrawSelector;
+    private boolean m2Neutral;
+    private Paint m2Ink;
+
+    /** Only MainTabsLayout enables this, while the optical layer owns selection colour. */
+    public void setM2Neutral(boolean neutral) {
+        if (m2Neutral == neutral) return;
+        m2Neutral = neutral;
+        applyColors();
+    }
+
+    /** Paint one transparent, selected-ink snapshot. Avatars and unread badges keep their colours. */
+    public void drawM2Foreground(Canvas canvas, Paint ink) {
+        m2Ink = ink;
+        try { draw(canvas); }
+        finally { m2Ink = null; }
+    }
 
     public void setGestureSelectedOverride(float gestureSelectedOverride, boolean allow) {
         this.gestureSelectedOverride = gestureSelectedOverride;
@@ -151,7 +167,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     protected void dispatchDraw(@NonNull Canvas canvas) {
         final float viewWidth = hasVisualWidth ? visualWidth : getWidth();
         final float selectedFactor = hasGestureSelectedOverride ? gestureSelectedOverride : isSelectedAnimator.getFloatValue();
-        if (selectedFactor > 0 && !skipDrawSelector) {
+        if (selectedFactor > 0 && !skipDrawSelector && m2Ink == null) {
             final float alpha = AnimatorUtils.DECELERATE_INTERPOLATOR.getInterpolation(selectedFactor);
 
             paintCounterBackground.setColor(Theme.multAlpha(colorSelected, 0.09f * alpha));
@@ -170,7 +186,20 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
             canvas.saveLayer(0, 0, viewWidth, getHeight(), null);
         }
 
-        super.dispatchDraw(canvas);
+        if (m2Ink == null) {
+            super.dispatchDraw(canvas);
+        } else {
+            final long time = getDrawingTime();
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() != VISIBLE) continue;
+                if (child == imageView || child == textView) {
+                    int save = canvas.saveLayer(0, 0, viewWidth, getHeight(), m2Ink);
+                    drawChild(canvas, child, time);
+                    canvas.restoreToCount(save);
+                } else drawChild(canvas, child, time);
+            }
+        }
 
         if (hasCounter > 0) {
             canvas.save();
@@ -252,8 +281,9 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
     private boolean needUpdateBackupViewColor;
 
     private void applyColors() {
-        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, isSelectedAnimator.getFloatValue());
-        final int colorText = ColorUtils.blendARGB(colorDefault, colorSelectedText, isSelectedAnimator.getFloatValue());
+        final float selected = m2Neutral ? 0 : isSelectedAnimator.getFloatValue();
+        final int color = ColorUtils.blendARGB(colorDefault, colorSelected, selected);
+        final int colorText = ColorUtils.blendARGB(colorDefault, colorSelectedText, selected);
 
         final PorterDuffColorFilter filter = new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN);
         if (backupImageView != null && needUpdateBackupViewColor) {
