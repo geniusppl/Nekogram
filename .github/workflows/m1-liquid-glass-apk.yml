@@ -1,0 +1,156 @@
+name: Build Liquid Glass APK
+
+on:
+  push:
+    branches: [ "m1-liquid-glass" ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Gradle build type'
+        required: false
+        default: 'release'
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+      CCACHE_HARDLINK: "true"
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_MAXSIZE: "4G"
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Set up ccache
+        uses: Chocobo1/setup-ccache-action@v1
+        with:
+          remove_stale_cache: false
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "build-tools;37.0.0 ndk;27.3.13750724 platforms;android-37.0 cmake;3.22.1"
+
+      - name: Configure Gradle memory for GitHub-hosted runner
+        run: |
+          mkdir -p ~/.gradle
+          echo 'org.gradle.caching=true' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.parallel=true' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx10g -Dfile.encoding=UTF-8 -XX:+UseParallelGC' >> ~/.gradle/gradle.properties
+
+      - name: Configure optional signing and API secrets
+        env:
+          KEYSTORE_JKS: ${{ secrets.KEYSTORE_JKS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          HELPER_BOT_ID: ${{ secrets.HELPER_BOT_ID }}
+          HELPER_BOT_USERNAME: ${{ secrets.HELPER_BOT_USERNAME }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SIGNING_PASSPHRASE: ${{ secrets.SIGNING_PASSPHRASE }}
+        run: |
+          touch local.properties
+
+          if [ -n "$KEYSTORE_JKS" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_JKS" | base64 --decode > keystore.jks
+            {
+              echo "storeFile=${{ github.workspace }}/keystore.jks"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } >> local.properties
+          elif [ -n "$SIGNING_PASSPHRASE" ]; then
+            base64 --decode .github/signing/release.p12.enc.b64 > "$RUNNER_TEMP/release.p12.enc"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$RUNNER_TEMP/release.p12.enc" -out "$RUNNER_TEMP/release.p12" -pass env:SIGNING_PASSPHRASE
+            {
+              echo "storeFile=$RUNNER_TEMP/release.p12"
+              echo "storePassword=$SIGNING_PASSPHRASE"
+              echo "keyAlias=smartboost"
+              echo "keyPassword=$SIGNING_PASSPHRASE"
+            } >> local.properties
+          else
+            echo "::error::SIGNING_PASSPHRASE secret is missing"
+            exit 1
+          fi
+
+          if [ -n "$API_ID" ]; then
+            echo "apiId=$API_ID" >> local.properties
+          fi
+          if [ -n "$API_HASH" ]; then
+            echo "apiHash=$API_HASH" >> local.properties
+          fi
+          if [ -n "$HELPER_BOT_ID" ]; then
+            echo "helperBotId=$HELPER_BOT_ID" >> local.properties
+          fi
+          if [ -n "$HELPER_BOT_USERNAME" ]; then
+            echo "helperBotUsername=$HELPER_BOT_USERNAME" >> local.properties
+          fi
+          if [ -n "$SENTRY_DSN" ]; then
+            echo "sentryDsn=$SENTRY_DSN" >> local.properties
+          fi
+          if [ -n "$MAPS_API_KEY" ]; then
+            echo "mapsApiKey=$MAPS_API_KEY" >> local.properties
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 --decode > TMessagesProj_App/google-services.json
+          else
+            PKG=$(grep '^APP_PACKAGE=' gradle.properties | cut -d= -f2)
+            cat > TMessagesProj_App/google-services.json <<JSON
+          {"project_info":{"project_number":"000000000000","project_id":"nekogram-lg","storage_bucket":"nekogram-lg.appspot.com"},
+           "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name":"$PKG"}},
+           "oauth_client":[],"api_key":[{"current_key":"placeholder"}],
+           "services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}
+          JSON
+          fi
+          grep -q '^sentryDsn=' local.properties || echo "sentryDsn=" >> local.properties
+          grep -q '^helperBotId=' local.properties || echo "helperBotId=0" >> local.properties
+          grep -q '^helperBotUsername=' local.properties || echo "helperBotUsername=" >> local.properties
+          grep -q '^mapsApiKey=' local.properties || echo "mapsApiKey=none" >> local.properties
+          cat local.properties | sed 's/=.*/=***/' 
+          sed -i 's/uploadNativeSymbols = true/uploadNativeSymbols = false/; s/includeSourceContext = true/includeSourceContext = false/' TMessagesProj_App/build.gradle
+          sed -i 's/include "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/include "arm64-v8a"/; s/universalApk true/universalApk false/' TMessagesProj_App/build.gradle
+          sed -i '0,/defaultConfig {/s//defaultConfig {\n        ndk { abiFilters "arm64-v8a" }/' TMessagesProj/build.gradle
+
+      - name: Build APK
+        run: |
+          BUILD_TYPE="${{ inputs.build_type || 'debug' }}"
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease --stacktrace
+          else
+            ./gradlew :TMessagesProj_App:assembleRelease --no-daemon -x uploadSentryProguardMappingsRelease --stacktrace
+          fi
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekogram-m1-liquid-glass-arm64-v8a
+          path: TMessagesProj_App/build/outputs/apk/**/*-arm64-v8a.apk
+          if-no-files-found: warn
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekogram-m1-liquid-glass-universal
+          path: TMessagesProj_App/build/outputs/apk/**/*-universal.apk
+          if-no-files-found: warn
