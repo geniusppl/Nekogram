@@ -11,6 +11,7 @@ package org.telegram.ui.Components;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -26,29 +27,39 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.StateSet;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.annotation.Keep;
+import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.BaseCell;
 
 import me.vkryl.android.animator.BoolAnimator;
+import tw.nekomimi.nekogram.glass.LguiDebug;
+import tw.nekomimi.nekogram.glass.LguiSwitch;
+import tw.nekomimi.nekogram.glass.NekoGlass;
+import tw.nekomimi.nekogram.glass.SwitchMotion;
 
 public class Switch extends View implements Theme.Colorable {
 
     @Override
     public void updateColors() {
         colorSet = 0; // the ripple color is re-read from the theme on the next press
+        invalidate();
     }
     private final BoolAnimator animatorIconVisibility = new BoolAnimator(this, CubicBezierInterpolator.EASE_OUT_QUINT, 380L, true);
 
     private RectF rectF;
 
     private float progress;
+    private SwitchMotion glassMotion;
+    private long glassFrameMs;
+    private boolean parentPressed;
     private ObjectAnimator checkAnimator;
     private ObjectAnimator iconAnimator;
 
@@ -115,6 +126,8 @@ public class Switch extends View implements Theme.Colorable {
 
     @Keep
     public void setProgress(float value) {
+        glassFrameMs = 0;
+        if (glassMotion != null) glassMotion.reset(value);
         if (progress == value) {
             return;
         }
@@ -236,9 +249,63 @@ public class Switch extends View implements Theme.Colorable {
         trackCheckedColorKey = trackChecked;
         thumbColorKey = thumb;
         thumbCheckedColorKey = thumbChecked;
+        invalidate();
+    }
+
+    private boolean useGlass() {
+        return NekoGlass.isLguiStyle() && LguiDebug.get(LguiDebug.KEY_M3_SWITCH);
+    }
+
+    private boolean glassHeld() {
+        return isEnabled() && (isPressed() || parentPressed);
+    }
+
+    private boolean glassAnimationsEnabled() {
+        return Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled();
+    }
+
+    private void startGlassFrame() {
+        if (!attachedToWindow) return;
+        if (glassMotion == null) glassMotion = new SwitchMotion(progress);
+        if (glassFrameMs == 0) glassFrameMs = SystemClock.uptimeMillis();
+        postInvalidateOnAnimation();
+    }
+
+    /** Parent rows own clicks and scrolling; this only mirrors the visual press. */
+    public void setGlassParentPressed(boolean pressed) {
+        if (parentPressed == pressed) return;
+        parentPressed = pressed;
+        updateGlassPress();
+    }
+
+    private void updateGlassPress() {
+        if (!useGlass()) return;
+        if (!glassAnimationsEnabled()) {
+            invalidate();
+        } else if (glassHeld() || (glassMotion != null && glassMotion.press != 0)) {
+            startGlassFrame();
+        }
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        if (attachedToWindow) updateGlassPress();
     }
 
     private void animateToCheckedState(boolean newCheckedState) {
+        if (useGlass()) {
+            cancelCheckAnimator();
+            if (glassAnimationsEnabled()) {
+                startGlassFrame();
+            } else {
+                setProgress(newCheckedState ? 1f : 0f);
+            }
+            return;
+        }
+        glassFrameMs = 0;
+        if (glassMotion != null) glassMotion.reset(progress);
+        cancelCheckAnimator();
         checkAnimator = ObjectAnimator.ofFloat(this, "progress", newCheckedState ? 1 : 0);
         checkAnimator.setDuration(200);
         checkAnimator.addListener(new AnimatorListenerAdapter() {
@@ -272,6 +339,11 @@ public class Switch extends View implements Theme.Colorable {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         attachedToWindow = false;
+        parentPressed = false;
+        if (glassMotion != null) {
+            glassMotion = null;
+            setProgress(isChecked ? 1f : 0f);
+        }
     }
 
     public void setOnCheckedChangeListener(OnCheckedChangeListener listener) {
@@ -294,6 +366,9 @@ public class Switch extends View implements Theme.Colorable {
             if (onCheckedChangeListener != null) {
                 onCheckedChangeListener.onCheckedChanged(this, checked);
             }
+        } else if (!animated && glassFrameMs != 0) {
+            // Rows can be rebound with the same logical state while still moving.
+            setProgress(checked ? 1f : 0f);
         }
         setDrawIconType(iconType, animated);
     }
@@ -382,13 +457,48 @@ public class Switch extends View implements Theme.Colorable {
             return;
         }
 
+        final boolean glass = useGlass();
+        final boolean motionEnabled = glass && glassAnimationsEnabled();
+        if (glassFrameMs != 0) {
+            final float target = isChecked ? 1f : 0f;
+            if (motionEnabled) {
+                final long now = SystemClock.uptimeMillis();
+                final float dt = Math.min(.05f, (now - glassFrameMs) * .001f);
+                if (glassMotion.step(target, glassHeld(), dt)) {
+                    glassFrameMs = now;
+                    postInvalidateOnAnimation();
+                } else {
+                    glassFrameMs = 0;
+                }
+                progress = glassMotion.position;
+            } else {
+                setProgress(target);
+            }
+        }
+
         int width = AndroidUtilities.dp(31);
         int thumb = AndroidUtilities.dp(20);
         int x = (getMeasuredWidth() - width) / 2;
         float y = (getMeasuredHeight() - AndroidUtilities.dpf2(14)) / 2;
         int tx = x + AndroidUtilities.dp(7) + (int) (AndroidUtilities.dp(17) * progress);
         int ty = getMeasuredHeight() / 2;
-
+        final float t = glass ? LguiSwitch.alpha(progress) : progress;
+        final float centerX = getMeasuredWidth() * .5f;
+        final float centerY = getMeasuredHeight() * .5f;
+        final float unit = glass ? Math.max(0, Math.min(AndroidUtilities.dpf2(34) / LguiSwitch.TRACK_W,
+                Math.min((getMeasuredWidth() - 1f) / LguiSwitch.TRACK_W, (getMeasuredHeight() - 1f) / 91f))) : 0;
+        final float press = !glass ? 0 : !motionEnabled ? (glassHeld() ? 1 : 0)
+                : glassMotion == null ? 0 : glassMotion.press;
+        final float clear = LguiSwitch.alpha(press);
+        final float thumbHy = LguiSwitch.THUMB_H * unit * .5f * LguiSwitch.scale(press);
+        final float thumbHx = LguiSwitch.THUMB_W / LguiSwitch.THUMB_H * thumbHy;
+        final float lensX = LguiSwitch.clamp(centerX + (progress - .5f) * LguiSwitch.TRAVEL * unit,
+                thumbHx + .5f, getMeasuredWidth() - thumbHx - .5f);
+        final boolean dark = clear > 0 && NekoGlass.isDark(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+        // Keep a light backing behind existing lock/check/clock glyphs.
+        final float thumbClear = iconDrawable != null || drawIconType != 0 || iconAnimator != null
+                ? clear * .65f : clear;
+        if (glass) tx = Math.round(lensX);
 
         int color1;
         int color2;
@@ -424,7 +534,7 @@ public class Switch extends View implements Theme.Colorable {
             } else if (overrideColorProgress == 2) {
                 colorProgress = a == 0 ? 1 : 0;
             } else {
-                colorProgress = progress;
+                colorProgress = t;
             }
 
             color1 = processColor(Theme.getColor(trackColorKey, resourcesProvider));
@@ -450,9 +560,13 @@ public class Switch extends View implements Theme.Colorable {
             paint.setColor(color);
             paint2.setColor(color);
 
-            rectF.set(x, y, x + width, y + AndroidUtilities.dpf2(14));
-            canvasToDraw.drawRoundRect(rectF, AndroidUtilities.dpf2(7), AndroidUtilities.dpf2(7), paint);
-            canvasToDraw.drawCircle(tx, ty, AndroidUtilities.dpf2(10), paint);
+            if (glass && unit > 0) {
+                LguiSwitch.track(canvasToDraw, paint, centerX, centerY, unit, color1, color2, colorProgress);
+            } else if (!glass) {
+                rectF.set(x, y, x + width, y + AndroidUtilities.dpf2(14));
+                canvasToDraw.drawRoundRect(rectF, AndroidUtilities.dpf2(7), AndroidUtilities.dpf2(7), paint);
+                canvasToDraw.drawCircle(tx, ty, AndroidUtilities.dpf2(10), paint);
+            }
 
             if (a == 0 && rippleDrawable != null) {
                 rippleDrawable.setBounds(tx - AndroidUtilities.dp(18), ty - AndroidUtilities.dp(18), tx + AndroidUtilities.dp(18), ty + AndroidUtilities.dp(18));
@@ -479,11 +593,15 @@ public class Switch extends View implements Theme.Colorable {
             } else if (overrideColorProgress == 2) {
                 colorProgress = a == 0 ? 1 : 0;
             } else {
-                colorProgress = progress;
+                colorProgress = t;
             }
 
-            color1 = Theme.getColor(thumbColorKey, resourcesProvider);
-            color2 = processColor(Theme.getColor(thumbCheckedColorKey, resourcesProvider));
+            // windowBackgroundWhite is usually the surface. The demo uses white frost even in
+            // dark mode; explicit thumb keys and the checked-color hook still take effect.
+            color1 = glass && thumbColorKey == Theme.key_windowBackgroundWhite ? Color.WHITE
+                    : Theme.getColor(thumbColorKey, resourcesProvider);
+            color2 = processColor(glass && thumbCheckedColorKey == Theme.key_windowBackgroundWhite ? Color.WHITE
+                    : Theme.getColor(thumbCheckedColorKey, resourcesProvider));
             r1 = Color.red(color1);
             r2 = Color.red(color2);
             g1 = Color.green(color1);
@@ -499,9 +617,20 @@ public class Switch extends View implements Theme.Colorable {
             alpha = (int) (a1 + (a2 - a1) * colorProgress);
             paint.setColor(((alpha & 0xff) << 24) | ((red & 0xff) << 16) | ((green & 0xff) << 8) | (blue & 0xff));
 
-            canvasToDraw.drawCircle(tx, ty, AndroidUtilities.dp(8), paint);
+            if (glass && unit > 0) {
+                final int frost = paint.getColor();
+                final int edge = ColorUtils.blendARGB(frost, (frost & 0xff000000) | 0xe9ebef, frost == Color.WHITE ? 1f : .25f);
+                LguiSwitch.thumb(canvasToDraw, paint, lensX, centerY, thumbHy, frost, edge, dark, thumbClear);
+            } else if (!glass) {
+                canvasToDraw.drawCircle(tx, ty, AndroidUtilities.dp(8), paint);
+            }
 
             if (a == 0) {
+                if (glass) {
+                    canvasToDraw.save();
+                    final float iconScale = Math.min(1f, LguiSwitch.THUMB_H * unit / AndroidUtilities.dpf2(15));
+                    canvasToDraw.scale(iconScale, iconScale, tx, ty);
+                }
                 if (iconDrawable != null) {
                     final float factor = animatorIconVisibility.getFloatValue();
                     if (factor > 0) {
@@ -517,8 +646,8 @@ public class Switch extends View implements Theme.Colorable {
                         }
                     }
                 } else if (drawIconType == 1) {
-                    tx -= AndroidUtilities.dp(10.8f) - AndroidUtilities.dp(1.3f) * progress;
-                    ty -= AndroidUtilities.dp(8.5f) - AndroidUtilities.dp(0.5f) * progress;
+                    tx -= AndroidUtilities.dp(10.8f) - AndroidUtilities.dp(1.3f) * t;
+                    ty -= AndroidUtilities.dp(8.5f) - AndroidUtilities.dp(0.5f) * t;
                     int startX2 = (int) AndroidUtilities.dpf2(4.6f) + tx;
                     int startY2 = (int) (AndroidUtilities.dpf2(9.5f) + ty);
                     int endX2 = startX2 + AndroidUtilities.dp(2);
@@ -529,10 +658,10 @@ public class Switch extends View implements Theme.Colorable {
                     int endX = startX + AndroidUtilities.dp(7);
                     int endY = startY + AndroidUtilities.dp(7);
 
-                    startX = (int) (startX + (startX2 - startX) * progress);
-                    startY = (int) (startY + (startY2 - startY) * progress);
-                    endX = (int) (endX + (endX2 - endX) * progress);
-                    endY = (int) (endY + (endY2 - endY) * progress);
+                    startX = (int) (startX + (startX2 - startX) * t);
+                    startY = (int) (startY + (startY2 - startY) * t);
+                    endX = (int) (endX + (endX2 - endX) * t);
+                    endY = (int) (endY + (endY2 - endY) * t);
                     canvasToDraw.drawLine(startX, startY, endX, endY, paint2);
 
                     startX = (int) AndroidUtilities.dpf2(7.5f) + tx;
@@ -548,6 +677,7 @@ public class Switch extends View implements Theme.Colorable {
                     canvasToDraw.drawLine(tx, ty, tx + AndroidUtilities.dp(4), ty, paint2);
                     canvasToDraw.restore();
                 }
+                if (glass) canvasToDraw.restore();
             }
             if (a == 1) {
                 canvasToDraw.drawBitmap(overlayMaskBitmap, 0, 0, overlayMaskPaint);

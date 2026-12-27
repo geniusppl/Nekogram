@@ -222,6 +222,9 @@ public class TextCheckCell extends FrameLayout {
             checkBox.setDrawRipple(pressed);
         }
         super.setPressed(pressed);
+        if (checkBox != null) {
+            checkBox.setGlassParentPressed(pressed);
+        }
     }
 
     public TextView getValueTextView() { // [AI-ALWAYS]
