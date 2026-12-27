@@ -936,6 +936,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return result;
         }
 
+        private final Paint nekoEdgePaint = new Paint();
+
         public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint) {
             if (!SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null || !BlurredBackgroundProviderImpl.checkBlurEnabled(currentAccount, resourceProvider)) {
                 canvas.drawRect(rectTmp, blurScrimPaint);
@@ -950,9 +952,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             canvas.restore();
 
             final int oldScrimAlpha = blurScrimPaint.getAlpha();
+            final boolean nekoGlass = org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_TOP);
+            if (nekoGlass) {
+                blurAlpha = isThemeLight ? 168 : 150;
+            }
             blurScrimPaint.setAlpha(blurAlpha);
             canvas.drawRect(rectTmp, blurScrimPaint);
             blurScrimPaint.setAlpha(oldScrimAlpha);
+            if (nekoGlass) {
+                nekoEdgePaint.setColor(isThemeLight ? 0x14000000 : 0x2e000000);
+                canvas.drawRect(rectTmp.left, rectTmp.bottom - dp(2), rectTmp.right, rectTmp.bottom - dp(1), nekoEdgePaint);
+                nekoEdgePaint.setColor(isThemeLight ? 0xccffffff : 0x40ffffff);
+                canvas.drawRect(rectTmp.left, rectTmp.bottom - dp(1), rectTmp.right, rectTmp.bottom, nekoEdgePaint);
+            }
         }
 
         @Override
@@ -4723,6 +4735,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         contentView.addView(searchTabsAndFiltersLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, SEARCH_TABS_HEIGHT, Gravity.TOP, 4, 0, 4, 0));
 
         BlurredBackgroundDrawable searchTabsViewBackground = iBlur3FactoryLiquidGlass.create(searchTabsAndFiltersLayout, BlurredBackgroundProviderImpl.topPanel(resourceProvider));
+        searchTabsViewBackground.setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP);
         searchTabsViewBackground.setRadius(dp(18));
         searchTabsViewBackground.setPadding(dp(6.666f));
         searchTabsAndFiltersLayout.setPadding(0, dp(7), 0, dp(7));
@@ -4815,6 +4828,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             BlurredBackgroundDrawable topPanelLayoutBackground = iBlur3FactoryLiquidGlass.create(topPanelLayout)
                 .setColorProvider(BlurredBackgroundProviderImpl.topPanel(resourceProvider))
                 .setPadding(dp(7));
+            topPanelLayoutBackground.setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP);
 
             topPanelLayout.setPadding(dp(11), dp(21), dp(11), dp(21));
             topPanelLayout.setBlurredBackground(topPanelLayoutBackground);
@@ -5191,7 +5205,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         if (fragmentSearchField != null) {
-            fragmentSearchField.setupBlurredBackground(iBlur3FactoryLiquidGlass.create(fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(resourceProvider)));
+            fragmentSearchField.setupBlurredBackground(iBlur3FactoryLiquidGlass.create(fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(resourceProvider))
+                    .setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP));
         }
 
         dialogStoriesCell = new DialogStoriesCell(context, this, currentAccount, isArchive() ? DialogStoriesCell.TYPE_ARCHIVE : DialogStoriesCell.TYPE_DIALOGS) {
