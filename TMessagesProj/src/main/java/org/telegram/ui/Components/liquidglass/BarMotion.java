@@ -153,7 +153,7 @@ final class BarMotion {
     }
     static float clamp(float x, float low, float high) { return Math.max(low, Math.min(high, x)); }
 
-    private static final class Spring {
+    static final class Spring {
         float x, v;
         void snap(float target) { x = target; v = 0; }
         boolean step(float target, float response, float z, float dt, float unit) {

@@ -1,6 +1,6 @@
 package org.telegram.ui.Components.liquidglass;
 
-/** Bottom bar only. AGSL adaptation of engine.ts tabField/tabLens/tabFace/faceGlass.
+/** Shared M2 optics. AGSL adaptation of engine.ts tabField/tabLens/tabFace/faceGlass.
  *  MIT notices for the source optics and motion accompany BarMotion.java.
  */
 final class BarShaders {
@@ -48,9 +48,28 @@ final class BarShaders {
             seen += (1.0-seen)*sheen*k*max(1.0-depth/6.0,0.0);
             return min(seen+shine*k*line(-d,1.02)/max(cover(d),0.0001),float3(1.0));
         }
+        """;
+    private static final String BAR_FIELD = """
+        float3 trackField(float2 p, float2 h) { return field(p,h); }
+        float trackShadow(float2 q, float2 h) {
+            return mix(0.12,0.18,dark)*(1.0-edge(trackField(q-float2(0,8),h).z/24.0));
+        }
+        """;
+    private static final String FOLDER_FIELD = """
+        uniform float trackCorner;
+        // The flat folder track is inset against chat chrome. Only the raised lens casts a shadow.
+        float trackShadow(float2 q, float2 h) { return 0.0; }
+        float3 trackField(float2 p, float2 h) {
+            float r = min(trackCorner,min(h.x,h.y));
+            float2 v = p-clamp(p,r-h,h-r);
+            float l = length(v);
+            return float3(l>0.0001 ? v/l : float2(0,-1),l-r);
+        }
+        """;
+    private static final String GROUND = """
         float3 ground(float2 p) {
             float2 at = p*world.xy+world.zw;
-            float3 f = field((p-trackBox.xy)/density,trackBox.zw/density);
+            float3 f = trackField((p-trackBox.xy)/density,trackBox.zw/density);
             float mask = cover(f.z);
             if (mask<=0.0) return float3(image.eval(at).rgb);
             float shortSide = 2.0*min(trackBox.z,trackBox.w)/density;
@@ -73,14 +92,14 @@ final class BarShaders {
             return mix(float3(image.eval(at).rgb),glass,mask);
         }
         """;
-    static final String TRACK = COMMON + """
+    private static final String TRACK_BODY = """
         half4 main(float2 p) {
             float2 q = (p-trackBox.xy)/density;
             float2 h = trackBox.zw/density;
-            float3 f = field(q,h);
+            float3 f = trackField(q,h);
             float d = f.z;
             float a = cover(d);
-            float shade = mix(0.12,0.18,dark)*(1.0-edge(field(q-float2(0,8),h).z/24.0));
+            float shade = trackShadow(q,h);
             float3 glass = float3(0);
             if (a>0.0) {
                 glass = faceLight(ground(p),f.xy,d,mix(0.198*1.5,0.275,dark),mix(0.099,0.0825,dark));
@@ -99,11 +118,30 @@ final class BarShaders {
             return half4(half3(glass*a),half(a+shade*(1.0-a)));
         }
         """;
-    static final String LENS = COMMON + """
+    private static final String LENS_INPUTS = """
         uniform shader front;
         uniform float4 lensBox;
         uniform float4 optical;  // lift, size, dispersion switch, layer opacity
         uniform float4 restInk;  // colour and opacity of the flat pill as it fades under the lens
+        """;
+    private static final String BAR_LENS_LIGHT = """
+        float innerShade(float d, float a, float ny) {
+            return min(line(-d,0.9/density)/max(a,0.0001),1.0)*mix(0.16,0.07*(1.0-abs(ny)),dark);
+        }
+        float rimLight(float d, float ny) { return 0.0; }
+        """;
+    private static final String FOLDER_LENS_LIGHT = """
+        float innerShade(float d, float a, float ny) {
+            // Keep the fine dark line inside, behind the specular lip.
+            float band = line(-d-0.8/density,1.0/density)/max(a,0.0001);
+            return min(band,1.0)*mix(0.19,0.18, max(-ny,0.0));
+        }
+        float rimLight(float d, float ny) {
+            float top = max(-ny,0.0);
+            return optical.x*line(d,1.15/density)*mix(0.64,0.91,dark)*(0.34+0.66*top*top);
+        }
+        """;
+    private static final String LENS_BODY = """
         float3 seen(float2 q, float2 h) {
             float3 f = field(q,h);
             float2 p = lensBox.xy+q*density;
@@ -137,7 +175,10 @@ final class BarShaders {
                     /max(luma(ground(p)),0.35),0.9);
                 shade += min((1.45+0.6*abs(f.y))*hair,0.95)*optical.x*(1.0-shade);
             }
-            if (a<=0.0) return half4(0,0,0,half(shade*optical.w));
+            // Specular lip over the soft drop shadow; both are premultiplied.
+            float rim = a < 1.0 ? rimLight(f.z,f.y) : 0.0;
+            shade = rim+shade*(1.0-rim);
+            if (a<=0.0) return half4(half3(rim*optical.w),half(shade*optical.w));
             float depth = max(-f.z,0.0);
             float3 col = seen(q,h);
             if (optical.z>0.0 && depth>0.0 && depth<14.0) {
@@ -152,9 +193,15 @@ final class BarShaders {
             }
             float weight = optical.x*(1.0-smoothstep(0.16,0.4,depth/min(h.x,h.y)));
             float3 lit = faceLight(col,f.xy,f.z,mix(0.198,0.275,dark),mix(0.099,0.0825,dark));
-            lit *= 1.0-min(line(-f.z,0.9/density)/max(a,0.0001),1.0)*mix(0.16,0.07*(1.0-abs(f.y)),dark);
-            return half4(half3(mix(col,lit,weight)*a*optical.w),half((a+shade*(1.0-a))*optical.w));
+            lit *= 1.0-innerShade(f.z,a,f.y);
+            float3 rgb = mix(col,lit,weight)*a + rim*(1.0-a);
+            return half4(half3(rgb*optical.w),half((a+shade*(1.0-a))*optical.w));
         }
         """;
+    static final String TRACK = COMMON + BAR_FIELD + GROUND + TRACK_BODY;
+    static final String LENS = COMMON + BAR_FIELD + GROUND + LENS_INPUTS + BAR_LENS_LIGHT + LENS_BODY;
+    static final String FOLDER_TRACK = COMMON + FOLDER_FIELD + GROUND + TRACK_BODY;
+    static final String FOLDER_LENS = COMMON + FOLDER_FIELD + GROUND + LENS_INPUTS + FOLDER_LENS_LIGHT + LENS_BODY;
+
     private BarShaders() {}
 }

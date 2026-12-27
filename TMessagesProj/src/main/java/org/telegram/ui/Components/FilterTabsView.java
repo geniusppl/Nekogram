@@ -21,6 +21,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
@@ -254,6 +255,7 @@ public class FilterTabsView extends FrameLayout {
         public void setTab(Tab tab, int position) {
             currentTab = tab;
             currentPosition = position;
+            invalidateFolderForeground();
             setContentDescription(tab.title);
             requestLayout();
 
@@ -308,6 +310,11 @@ public class FilterTabsView extends FrameLayout {
         @SuppressLint("DrawAllocation")
         @Override
         protected void onDraw(@NonNull Canvas canvas) {
+            paintTab(canvas, false);
+        }
+
+        // Foreground takes the existing label/badge/lock draw path without advancing live animations.
+        private void paintTab(Canvas canvas, boolean foreground) {
             boolean reorderEnabled = true;
             boolean showRemove = !currentTab.isDefault && reorderEnabled;
             if (reorderEnabled && editingAnimationProgress != 0) {
@@ -367,6 +374,13 @@ public class FilterTabsView extends FrameLayout {
                 } else {
                     textPaint.setColor(ColorUtils.blendARGB(color1, color2, animationValue));
                 }
+            }
+            if (foreground) {
+                int ink = Theme.getColor(activeTextColorKey, resourcesProvider);
+                if (aActiveTextColorKey >= 0) {
+                    ink = ColorUtils.blendARGB(ink, Theme.getColor(aActiveTextColorKey, resourcesProvider), animationValue);
+                }
+                textPaint.setColor(ink);
             }
             emojiColorFilter = new PorterDuffColorFilter(textPaint.getColor(), PorterDuff.Mode.SRC_IN);
 
@@ -462,7 +476,9 @@ public class FilterTabsView extends FrameLayout {
                     int color2 = Theme.getColor(aBackgroundColorKey, resourcesProvider);
                     textCounterPaint.setColor(ColorUtils.blendARGB(color1, color2, animationValue));
                 }
-                if (Theme.hasThemeKey(unreadKey) && Theme.hasThemeKey(unreadOtherKey)) {
+                if (foreground && Theme.hasThemeKey(Theme.key_chats_tabUnreadActiveBackground)) {
+                    counterPaint.setColor(Theme.getColor(Theme.key_chats_tabUnreadActiveBackground, resourcesProvider));
+                } else if (Theme.hasThemeKey(unreadKey) && Theme.hasThemeKey(unreadOtherKey)) {
                     int color1 = Theme.getColor(unreadKey, resourcesProvider);
                     if ((animatingIndicator || manualScrollingToPosition != -1) && (currentTab.id == id1 || currentTab.id == id2)) {
                         int color3 = Theme.getColor(unreadOtherKey, resourcesProvider);
@@ -567,26 +583,30 @@ public class FilterTabsView extends FrameLayout {
                 canvas.restore();
             }
 
-            lastTextX = textX;
-            lastTabCount = currentTab.counter;
-            lastTitleLayout = textLayout;
-            lastTitle = currentText;
-            lastTitleWidth = currentTab.titleWidth;
-            lastCountWidth = countWidth;
-            lastCounterWidth = counterWidth;
-            lastTabWidth = tabWidth;
-            lastWidth = getMeasuredWidth();
+            if (!foreground) {
+                lastTextX = textX;
+                lastTabCount = currentTab.counter;
+                lastTitleLayout = textLayout;
+                lastTitle = currentText;
+                lastTitleWidth = currentTab.titleWidth;
+                lastCountWidth = countWidth;
+                lastCounterWidth = counterWidth;
+                lastTabWidth = tabWidth;
+                lastWidth = getMeasuredWidth();
+            }
 
             if (currentTab.isLocked || progressToLocked != 0) {
                 if (lockDrawable == null) {
                     lockDrawable = ContextCompat.getDrawable(getContext(), R.drawable.other_lockedfolders);
                 }
-                if (currentTab.isLocked && progressToLocked != 1f) {
-                    progressToLocked += 16 / 150f;
-                } else if (!currentTab.isLocked){
-                    progressToLocked -= 16 / 150f;
+                if (!foreground) {
+                    if (currentTab.isLocked && progressToLocked != 1f) {
+                        progressToLocked += 16 / 150f;
+                    } else if (!currentTab.isLocked) {
+                        progressToLocked -= 16 / 150f;
+                    }
+                    progressToLocked = Utilities.clamp(progressToLocked, 1f, 0);
                 }
-                progressToLocked = Utilities.clamp(progressToLocked, 1f, 0);
                 int unactiveColor = Theme.getColor(unactiveTextColorKey, resourcesProvider);
                 if (aUnactiveTextColorKey >= 0) {
                     unactiveColor = ColorUtils.blendARGB(unactiveColor, Theme.getColor(aUnactiveTextColorKey, resourcesProvider), animationValue);
@@ -1158,7 +1178,14 @@ public class FilterTabsView extends FrameLayout {
         });
         listView.setOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int state) {
+                invalidateFolderForeground();
+                invalidate();
+            }
+
+            @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                invalidateFolderForeground();
                 listView.invalidate();
                 invalidate();
             }
@@ -1314,12 +1341,21 @@ public class FilterTabsView extends FrameLayout {
 
     private TabGlass m1Glass;
     private final RectF m1Target = new RectF(), m1Next = new RectF(), m1Viewport = new RectF();
-    private boolean m1Pressed;
+    private final RectF m2Selected = new RectF(), m2Track = new RectF();
+    private final Matrix m2Inverse = new Matrix();
+    private final float[] m2Point = new float[2];
+    private final TabGlass.Foreground m2Painter = this::captureFolderForeground;
+    private boolean m1Pressed, m2PressStarted, m2DrawLens, m2Front;
+    private int m2Pointer = -1;
     private int m1TouchPosition = RecyclerListView.NO_POSITION;
 
     public void configureM1Glass(TabGlass.Source source) {
         m1Glass = new TabGlass(this, false, source,
                 () -> Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), this::updateM1Background);
+    }
+
+    private void invalidateFolderForeground() {
+        if (m1Glass != null) m1Glass.invalidateFolderForeground();
     }
 
     private void updateM1Background() {
@@ -1342,7 +1378,8 @@ public class FilterTabsView extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
-        m1Pressed = false;
+        m1Pressed = m2PressStarted = false;
+        m2Pointer = -1;
         m1TouchPosition = RecyclerListView.NO_POSITION;
         if (m1Glass != null) m1Glass.detach();
         super.onDetachedFromWindow();
@@ -1357,28 +1394,37 @@ public class FilterTabsView extends FrameLayout {
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (m1Glass != null && m1Glass.active()) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: {
-                    final View hit = listView.findChildViewUnder(event.getX() - listView.getX(), event.getY() - listView.getY());
-                    m1TouchPosition = hit != null ? listView.getChildAdapterPosition(hit) : RecyclerListView.NO_POSITION;
-                    m1Pressed = !isEditing && m1TouchPosition >= 0 && m1TouchPosition < tabs.size()
-                            && !tabs.get(m1TouchPosition).isLocked;
-                    break;
+            final int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                m2Point[0] = event.getX() - listView.getLeft();
+                m2Point[1] = event.getY() - listView.getTop();
+                View hit = null;
+                if (listView.getMatrix().invert(m2Inverse)) {
+                    m2Inverse.mapPoints(m2Point);
+                    hit = listView.findChildViewUnder(m2Point[0], m2Point[1]);
                 }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    m1Pressed = false;
-                    m1TouchPosition = RecyclerListView.NO_POSITION;
-                    break;
-                default:
-                    break;
+                m1TouchPosition = hit != null ? listView.getChildAdapterPosition(hit) : RecyclerListView.NO_POSITION;
+                m1Pressed = isEnabled() && !isEditing && editingStartAnimationProgress == 0
+                        && delegate != null && delegate.canPerformActions()
+                        && m1TouchPosition >= 0 && m1TouchPosition < tabs.size() && !tabs.get(m1TouchPosition).isLocked;
+                m2Pointer = m1Pressed ? event.getPointerId(0) : -1;
+                m2PressStarted = m1Pressed;
+                if (m1Pressed) invalidateFolderForeground();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_UP && event.getPointerId(event.getActionIndex()) == m2Pointer) {
+                m1Pressed = false;
+                m2Pointer = -1;
+                m1TouchPosition = RecyclerListView.NO_POSITION;
+                if (action == MotionEvent.ACTION_CANCEL) m2PressStarted = false;
             }
             m1Glass.setBusy(m1Pressed || manualScrollingToPosition != -1);
             invalidate();
         }
         final boolean handled = super.dispatchTouchEvent(event);
         if (!handled && m1Pressed) {
-            m1Pressed = false;
+            m1Pressed = m2PressStarted = false;
+            m2Pointer = -1;
+            m1TouchPosition = RecyclerListView.NO_POSITION;
             m1Glass.setBusy(manualScrollingToPosition != -1);
             invalidate();
         }
@@ -1543,11 +1589,13 @@ public class FilterTabsView extends FrameLayout {
     }
 
     public void finishAddingTabs(boolean animated) {
+        invalidateFolderForeground();
         listView.setItemAnimator(animated ? itemAnimator : null);
         adapter.notifyDataSetChanged();
     }
 
     public void setColors(int line, int active, int unactive, int selector, int background) {
+        invalidateFolderForeground();
         tabLineColorKey = line;
         backgroundColorKey = background;
         activeTextColorKey = active;
@@ -1585,6 +1633,8 @@ public class FilterTabsView extends FrameLayout {
                 aActiveTextColorKey = -1;
                 aUnactiveTextColorKey = -1;
                 aBackgroundColorKey = -1;
+                invalidateFolderForeground();
+                invalidate();
             }
         });
         colorChangeAnimator.start();
@@ -1624,7 +1674,7 @@ public class FilterTabsView extends FrameLayout {
     protected boolean drawChild(@NonNull Canvas canvas, View child, long drawingTime) {
         final boolean glass = child == listView && m1Glass != null && m1Glass.active()
                 && !isEditing && editingStartAnimationProgress == 0f;
-        if (glass) drawM1Selector(canvas);
+        if (glass) drawFolderPill(canvas);
         boolean result = super.drawChild(canvas, child, drawingTime);
         if (child == listView && !glass) {
             if (m1Glass != null) m1Glass.resetMotion();
@@ -1684,6 +1734,7 @@ public class FilterTabsView extends FrameLayout {
     }
 
     private boolean m1TabBounds(int position, RectF out) {
+        if (position < 0 || position >= tabs.size()) return false;
         RecyclerListView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
         float center, width;
         if (holder != null && holder.itemView instanceof TabView) {
@@ -1691,7 +1742,8 @@ public class FilterTabsView extends FrameLayout {
             final float w = v.animateTabWidth ? lerp(v.animateFromTabWidth + dp(20), v.getMeasuredWidth(), v.changeProgress)
                     : v.getMeasuredWidth();
             center = v.getX() + w / 2f;
-            width = v.animateTabWidth ? lerp(v.animateFromTabWidth, v.tabWidth, v.changeProgress) : v.tabWidth;
+            width = v.animateTabWidth ? lerp(v.animateFromTabWidth, v.tabWidth, v.changeProgress)
+                    : v.textLayout == null ? positionToWidth.get(position, dp(16)) : v.tabWidth;
         } else {
             // Project an off-screen tab using one real, visible anchor and relative adapter offsets.
             final int anchor = layoutManager.findFirstVisibleItemPosition();
@@ -1709,14 +1761,16 @@ public class FilterTabsView extends FrameLayout {
         out.set(center - half, cy - dp(14), center + half, cy + dp(14));
         listView.getMatrix().mapRect(out);
         out.offset(listView.getLeft(), listView.getTop());
-        return true;
+        return !out.isEmpty();
     }
 
-    private void drawM1Selector(Canvas canvas) {
-        if (listView.getAlpha() <= 0 || !m1TabBounds(currentPosition, m1Target)) {
+    private void drawFolderPill(Canvas canvas) {
+        if (listView.getAlpha() <= 0 || m2Track.isEmpty() || !m1TabBounds(currentPosition, m1Target)) {
+            m2PressStarted = false;
             m1Glass.resetMotion();
             return;
         }
+        m2Selected.set(m1Target);
         final boolean follow = manualScrollingToPosition >= 0 && m1TabBounds(manualScrollingToPosition, m1Next);
         if (follow) {
             final float p = animatingIndicatorProgress;
@@ -1730,10 +1784,43 @@ public class FilterTabsView extends FrameLayout {
         listView.getMatrix().mapRect(m1Viewport);
         m1Viewport.offset(listView.getLeft(), listView.getTop());
         canvas.clipRect(m1Viewport);
-        final int color = Theme.getColor(tabLineColorKey, resourcesProvider);
-        m1Glass.pill(canvas, m1Target.centerX(), m1Target.centerY(), m1Target.width() / 2f, m1Target.height() / 2f,
-                follow || m1Pressed, m1Pressed, color, listView.getAlpha() * .90f);
+        m1Glass.stepFolder(m2Selected, m1Target, follow, m1Pressed, m2PressStarted);
+        m2PressStarted = false;
+        // The live row can move independently of the lens. Don't sample old coordinates,
+        // and don't rasterize each scroll / item-animation frame. Resume on stable geometry.
+        m2Front = listView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE && !listView.isAnimating()
+                && (colorChangeAnimator == null || !colorChangeAnimator.isRunning())
+                && (unreadOnlyBannerAnimator == null || !unreadOnlyBannerAnimator.isRunning())
+                && m1Glass.prepareFolderForeground(canvas, m2Painter);
+        m2DrawLens = true;
+        m1Glass.drawFolderPill(canvas, folderTone(), listView.getAlpha(), m2Front);
         canvas.restore();
+    }
+
+    private int folderTone() {
+        return Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider);
+    }
+
+    private void captureFolderForeground(Canvas canvas) {
+        canvas.clipPath(clipPath);
+        canvas.translate(listView.getLeft(), listView.getTop());
+        canvas.concat(listView.getMatrix());
+        canvas.clipRect(0, 0, listView.getWidth(), listView.getHeight());
+        canvas.translate(-listView.getScrollX(), -listView.getScrollY());
+        for (int i = 0, n = listView.getChildCount(); i < n; i++) {
+            final View child = listView.getChildAt(i);
+            if (!(child instanceof TabView) || child.getVisibility() != VISIBLE || child.getWidth() <= 0) continue;
+            final TabView tab = (TabView) child;
+            if (tab.currentTab == null) continue;
+            final int save = canvas.save();
+            try {
+                canvas.translate(child.getLeft(), child.getTop());
+                canvas.concat(child.getMatrix());
+                tab.paintTab(canvas, true);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        }
     }
 
     private void drawSelector(Canvas canvas) {
@@ -1822,13 +1909,15 @@ public class FilterTabsView extends FrameLayout {
     }
 
     private void dispatchDrawImpl(@NonNull Canvas canvas) {
+        m2DrawLens = false;
+        final int inset = dp(9);
+        final float corner = dp(16);
+        if (hasM1Glass()) {
+            m2Track.set(inset, inset, getWidth() - inset, getHeight() - inset);
+            m1Glass.drawFolderTrack(canvas, m2Track, corner, folderTone());
+        }
         canvas.save();
         canvas.clipPath(clipPath);
-        if (m1Glass != null && m1Glass.active()) {
-            final int pad = dp(6.666f);
-            m1Glass.track(canvas, pad, pad, getWidth() - pad, getHeight() - pad,
-                    Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider), .95f);
-        }
         super.dispatchDraw(canvas);
         if (unreadOnlyBannerProgress > 0 && unreadOnlyBanner != null) {
             final int wasAlpha = Theme.dividerPaint.getAlpha();
@@ -1838,6 +1927,16 @@ public class FilterTabsView extends FrameLayout {
             Theme.dividerPaint.setAlpha(wasAlpha);
         }
         canvas.restore();
+        if (m2DrawLens) {
+            final int save = canvas.save();
+            // Let the raised lens and soft shadow leave the 36dp row, but not spill
+            // onto the unread banner or over the ends of the scrolling tab strip.
+            final float pad = unreadOnlyBannerProgress > 0 ? 0 : dp(7);
+            canvas.clipRect(m2Track.left, Math.max(0, m1Viewport.top - pad),
+                    m2Track.right, Math.min(getHeight(), m1Viewport.bottom + pad));
+            m1Glass.drawFolderLens(canvas, m2Track, corner, folderTone(), listView.getAlpha(), m2Front);
+            canvas.restoreToCount(save);
+        }
         if (m1Glass != null && canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
     }
 
@@ -1846,6 +1945,7 @@ public class FilterTabsView extends FrameLayout {
     }
 
     public void updateColors() {
+        invalidateFolderForeground();
         if (m1Glass != null) {
             m1Glass.refresh();
             m1Glass.contentChanged();
@@ -1933,6 +2033,7 @@ public class FilterTabsView extends FrameLayout {
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
+        invalidateFolderForeground();
 
         if (prevLayoutWidth != r - l) {
             prevLayoutWidth = r - l;
@@ -2016,6 +2117,13 @@ public class FilterTabsView extends FrameLayout {
     }
 
     public void setIsEditing(boolean value) {
+        invalidateFolderForeground();
+        if (value && m1Glass != null) {
+            m1Pressed = m2PressStarted = false;
+            m2Pointer = -1;
+            m1TouchPosition = RecyclerListView.NO_POSITION;
+            m1Glass.setBusy(manualScrollingToPosition != -1);
+        }
         isEditing = value;
         editingForwardAnimation = true;
         listView.invalidateViews();
@@ -2066,6 +2174,7 @@ public class FilterTabsView extends FrameLayout {
             }
         }
         if (changed) {
+            invalidateFolderForeground();
             listView.setItemAnimator(itemAnimator);
             adapter.notifyDataSetChanged();
         }
@@ -2080,6 +2189,7 @@ public class FilterTabsView extends FrameLayout {
         if (tab.counter == delegate.getTabCounter(tab.id) || delegate.getTabCounter(tab.id) < 0) {
             return;
         }
+        invalidateFolderForeground();
         listView.invalidateViews();
         int oldWidth = positionToWidth.get(position);
         int width = tab.getWidth(true);

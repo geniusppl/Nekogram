@@ -49,7 +49,8 @@ public final class LguiDebug {
 
     public static boolean bar = true, tabs = true, cardShadow = true, other = true, hud = true, menuFlow = true, tabCheap = true, barCheap = true, barLens = true, tabsLens = true;
     public static final String KEY_M2_LEGACY_MOTION = "nekoDbgM2LegacyMotion";
-    private static boolean m2LegacyMotion;
+    public static final String KEY_M2_TABS_LEGACY_MOTION = "nekoDbgM2TabsLegacyMotion";
+    private static boolean m2LegacyMotion, m2TabsLegacyMotion;
     private static boolean loaded;
 
     private static SharedPreferences prefs() {
@@ -74,6 +75,7 @@ public final class LguiDebug {
             barLens = p.getBoolean(KEY_BAR_LENS, true);
             tabsLens = p.getBoolean(KEY_TABS_LENS, true);
             m2LegacyMotion = p.getBoolean(KEY_M2_LEGACY_MOTION, false);
+            m2TabsLegacyMotion = p.getBoolean(KEY_M2_TABS_LEGACY_MOTION, false);
         } catch (Throwable ignore) {
         }
     }
@@ -169,6 +171,7 @@ public final class LguiDebug {
             case KEY_BAR_LENS: return barLens;
             case KEY_TABS_LENS: return tabsLens;
             case KEY_M2_LEGACY_MOTION: return m2LegacyMotion;
+            case KEY_M2_TABS_LEGACY_MOTION: return m2TabsLegacyMotion;
             default: return hud;
         }
     }
@@ -187,6 +190,7 @@ public final class LguiDebug {
             case KEY_BAR_LENS: barLens = v; break;
             case KEY_TABS_LENS: tabsLens = v; break;
             case KEY_M2_LEGACY_MOTION: m2LegacyMotion = v; break;
+            case KEY_M2_TABS_LEGACY_MOTION: m2TabsLegacyMotion = v; break;
             default: hud = v; break;
         }
         try {
@@ -599,7 +603,7 @@ public final class LguiDebug {
             lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)") + " barCache " + barCache + " tabCache " + tabCache + (softFailBar || softFailTabs ? " softFail " + (softFailBar ? "bar" : "") + (softFailBar && softFailTabs ? "/" : "") + (softFailTabs ? "tabs" : "") : "");
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
-            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0) + (NekoGlass.isLguiStyle() ? (m2LegacyMotion ? " M2:M1" : " M2:demo") : "");
+            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0) + (NekoGlass.isLguiStyle() ? (m2LegacyMotion ? " M2:M1" : " M2:demo") + (m2TabsLegacyMotion ? " tabs:M1" : " tabs:demo") : "");
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = barCache = tabCache = 0;
             resetTimes();
             final int before = extra.size();
