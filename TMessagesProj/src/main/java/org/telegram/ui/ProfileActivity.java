@@ -361,6 +361,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import tw.nekomimi.nekogram.settings.NekoSettingsSearch;
 import tw.nekomimi.nekogram.BackButtonMenuRecent;
 import tw.nekomimi.nekogram.NekoConfig;
 import tw.nekomimi.nekogram.SimpleTextViewSwitcher;
@@ -15574,6 +15575,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         }
 
         private SearchResult[] searchArray;
+        private SearchResult[] builtInSearchArray;
         private ArrayList<MessagesController.FaqSearchResult> faqSearchArray = new ArrayList<>();
 
         private final BaseFragment fragment;
@@ -15594,7 +15596,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             this.fragment = fragment;
             this.currentAccount = fragment.getCurrentAccount();
             mContext = context;
-            searchArray = onCreateSearchArray(fragment);
+            builtInSearchArray = searchArray = onCreateSearchArray(fragment);
+            updateSearchArray();
+        }
+
+        /** Entries on top of the built-in ones (account page, Nekogram pages). Replaces the previous extra set. */
+        public void setExtraResults(java.util.List<SearchResult> extra) {
+            ArrayList<SearchResult> all = new ArrayList<>(java.util.Arrays.asList(builtInSearchArray));
+            all.addAll(extra);
+            searchArray = all.toArray(new SearchResult[0]);
+            // recents that point at extra entries can only be restored now
+            recentSearches.clear();
             updateSearchArray();
         }
 
@@ -16102,6 +16114,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         items.add(SettingsSearchCell.Factory.of(resultNames.get(position++), r));
                     }
                 }
+                if (searchResults.isEmpty() && faqSearchResults.isEmpty()) {
+                    items.add(UItem.asShadow(getString(R.string.SettingsNoResults)));
+                }
             } else {
                 if (!recentSearches.isEmpty()) {
                     items.add(UItem.asGraySection(getString(R.string.SettingsRecent)));
@@ -16110,6 +16125,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             items.add(SettingsSearchCell.Factory.of(((SearchResult) r).searchTitle, (SearchResult) r));
                         } else if (r instanceof MessagesController.FaqSearchResult) {
                             items.add(SettingsSearchCell.Factory.of(((MessagesController.FaqSearchResult) r).title, (MessagesController.FaqSearchResult) r));
+                        }
+                    }
+                }
+                if (recentSearches.isEmpty()) {
+                    // never open on a blank page: offer the settings pages until there is history
+                    items.add(UItem.asGraySection(getString(R.string.Settings)));
+                    for (int guid : NekoSettingsSearch.SUGGESTED) {
+                        for (SearchResult r : searchArray) {
+                            if (r != null && r.guid == guid) {
+                                items.add(SettingsSearchCell.Factory.of(r.searchTitle, r));
+                                break;
+                            }
                         }
                     }
                 }
@@ -16227,86 +16254,49 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 ArrayList<SearchResult> results = new ArrayList<>();
                 ArrayList<MessagesController.FaqSearchResult> faqResults = new ArrayList<>();
                 ArrayList<CharSequence> names = new ArrayList<>();
-                String[] searchArgs = text.split(" ");
+                String[] searchArgs = NekoSettingsSearch.splitQuery(text);
                 String[] translitArgs = new String[searchArgs.length];
                 for (int a = 0; a < searchArgs.length; a++) {
                     translitArgs[a] = LocaleController.getInstance().getTranslitString(searchArgs[a]);
-                    if (translitArgs[a].equals(searchArgs[a])) {
+                    if (translitArgs[a] != null && translitArgs[a].equals(searchArgs[a])) {
                         translitArgs[a] = null;
                     }
                 }
+                final int highlight = fragment.getThemedColor(Theme.key_windowBackgroundWhiteBlueText4);
 
-                for (int a = 0; a < searchArray.length; a++) {
-                    SearchResult result = searchArray[a];
+                // titles that start with the query go first, the rest keep the registry order
+                int startsWith = 0;
+                for (SearchResult result : searchArray) {
                     if (result == null) {
                         continue;
                     }
-                    String title = " " + result.searchTitle.toLowerCase();
-                    SpannableStringBuilder stringBuilder = null;
-                    for (int i = 0; i < searchArgs.length; i++) {
-                        if (searchArgs[i].length() != 0) {
-                            String searchString = searchArgs[i];
-                            int index = title.indexOf(" " + searchString);
-                            if (index < 0 && translitArgs[i] != null) {
-                                searchString = translitArgs[i];
-                                index = title.indexOf(" " + searchString);
-                            }
-                            if (index >= 0) {
-                                if (stringBuilder == null) {
-                                    stringBuilder = new SpannableStringBuilder(result.searchTitle);
-                                }
-                                stringBuilder.setSpan(new ForegroundColorSpan(fragment.getThemedColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + searchString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                            } else {
+                    CharSequence name = NekoSettingsSearch.match(result.searchTitle, result.path, searchArgs, translitArgs, highlight);
+                    if (name == null || !isSearchResultAvailable(currentAccount, result.guid)) {
+                        continue;
+                    }
+                    if (result.guid == 502) {
+                        int freeAccount = -1;
+                        for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
+                            if (!UserConfig.getInstance(b).isClientActivated()) {
+                                freeAccount = b;
                                 break;
                             }
                         }
-                        if (stringBuilder != null && i == searchArgs.length - 1) {
-                            if (!isSearchResultAvailable(currentAccount, result.guid)) {
-                                continue;
-                            }
-                            if (result.guid == 502) {
-                                int freeAccount = -1;
-                                for (int b = 0; b < UserConfig.MAX_ACCOUNT_COUNT; b++) {
-                                    if (!UserConfig.getInstance(b).isClientActivated()) {
-                                        freeAccount = b;
-                                        break;
-                                    }
-                                }
-                                if (freeAccount < 0) {
-                                    continue;
-                                }
-                            }
-                            results.add(result);
-                            names.add(stringBuilder);
+                        if (freeAccount < 0) {
+                            continue;
                         }
                     }
+                    final int at = NekoSettingsSearch.startsWith(result.searchTitle, searchArgs) ? startsWith++ : results.size();
+                    results.add(at, result);
+                    names.add(at, name);
                 }
                 if (faqWebPage != null) {
                     for (int a = 0, N = faqSearchArray.size(); a < N; a++) {
                         MessagesController.FaqSearchResult result = faqSearchArray.get(a);
-                        String title = " " + result.title.toLowerCase();
-                        SpannableStringBuilder stringBuilder = null;
-                        for (int i = 0; i < searchArgs.length; i++) {
-                            if (searchArgs[i].length() != 0) {
-                                String searchString = searchArgs[i];
-                                int index = title.indexOf(" " + searchString);
-                                if (index < 0 && translitArgs[i] != null) {
-                                    searchString = translitArgs[i];
-                                    index = title.indexOf(" " + searchString);
-                                }
-                                if (index >= 0) {
-                                    if (stringBuilder == null) {
-                                        stringBuilder = new SpannableStringBuilder(result.title);
-                                    }
-                                    stringBuilder.setSpan(new ForegroundColorSpan(fragment.getThemedColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + searchString.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                                } else {
-                                    break;
-                                }
-                            }
-                            if (stringBuilder != null && i == searchArgs.length - 1) {
-                                faqResults.add(result);
-                                names.add(stringBuilder);
-                            }
+                        CharSequence name = NekoSettingsSearch.match(result.title, null, searchArgs, translitArgs, highlight);
+                        if (name != null) {
+                            faqResults.add(result);
+                            names.add(name);
                         }
                     }
                 }

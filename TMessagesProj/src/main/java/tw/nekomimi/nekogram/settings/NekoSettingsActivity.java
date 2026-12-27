@@ -61,7 +61,7 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
 
     private final int sponsorRow = 100;
 
-    private final ArrayList<SearchResult> searchArray = createSearchArray();
+    private final ArrayList<SearchResult> searchArray = NekoSettingsSearch.build(this);
     private final ArrayList<CharSequence> resultNames = new ArrayList<>();
     private final ArrayList<SearchResult> searchResults = new ArrayList<>();
     private boolean searchWas;
@@ -253,69 +253,6 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     @Override
     protected String getKey() {
         return "";
-    }
-
-    private static BaseNekoSettingsActivity createFragment(int icon) {
-        if (icon == R.drawable.msg_media) {
-            return new NekoGeneralSettingsActivity();
-        } else if (icon == R.drawable.msg_theme) {
-            return new NekoAppearanceSettingsActivity();
-        } else if (icon == R.drawable.msg_discussion) {
-            return new NekoChatSettingsActivity();
-        } else if (icon == R.drawable.msg_fave) {
-            return new NekoExperimentalSettingsActivity();
-        }
-        return new NekoSettingsActivity();
-    }
-
-    private ArrayList<SearchResult> createSearchArray() {
-        var searchResultList = new ArrayList<SearchResult>();
-        var icons = new int[]{
-                R.drawable.msg_media,
-                R.drawable.msg_theme,
-                R.drawable.msg_discussion,
-                R.drawable.msg_fave,
-        };
-        for (var i = 0; i < icons.length; i++) {
-            var icon = icons[i];
-            var fragment = createFragment(icon);
-            var items = new ArrayList<UItem>();
-            fragment.fillItems(items, null);
-            var fragmentTitle = fragment.getActionBarTitle();
-            String headerText = null;
-            for (var item : items) {
-                if (item.viewType == UniversalAdapter.VIEW_TYPE_HEADER) {
-                    headerText = item.text.toString();
-                    continue;
-                } else if (item.viewType == UniversalAdapter.VIEW_TYPE_SHADOW) {
-                    headerText = null;
-                    continue;
-                }
-                if (TextUtils.isEmpty(item.slug)) continue;
-                // Sliders (e.g. Liquid Glass radius/transparency) have no text: index them under their header.
-                final CharSequence itemText = item.text != null ? item.text : headerText;
-                if (TextUtils.isEmpty(itemText)) continue;
-                searchResultList.add(new SearchResult(i * 1000 + item.id, itemText.toString(), null, fragmentTitle, fragmentTitle.equals(headerText) ? null : headerText, icon, () -> {
-                    var fragment1 = createFragment(icon);
-                    presentFragment(fragment1);
-                    fragment1.scrollToRow(item.slug, null);
-                }));
-            }
-            searchResultList.add(new SearchResult(10000 + i, fragmentTitle, icon, () -> presentFragment(fragment)));
-        }
-        searchResultList.add(new SearchResult(8000, LocaleController.getString(R.string.EmojiUseDefault), null, LocaleController.getString(R.string.Chat), LocaleController.getString(R.string.EmojiSets), R.drawable.msg_theme, () -> {
-            var fragment = new NekoEmojiSettingsActivity();
-            presentFragment(fragment);
-            fragment.scrollToRow("useSystemEmoji", null);
-        }));
-
-        searchResultList.add(new SearchResult(20000, LocaleController.getString(R.string.OfficialChannel), "@" + LocaleController.getString(R.string.OfficialChannelUsername), R.drawable.msg2_help, () -> getMessagesController().openByUserName(LocaleController.getString(R.string.OfficialChannelUsername), this, 1)));
-        searchResultList.add(new SearchResult(20001, LocaleController.getString(R.string.OfficialSite), "nekogram.app", R.drawable.msg2_help, () -> Browser.openUrl(getParentActivity(), "https://nekogram.app")));
-        searchResultList.add(new SearchResult(20002, LocaleController.getString(R.string.ViewSourceCode), "GitHub", R.drawable.msg2_help, () -> Browser.openUrl(getParentActivity(), "https://github.com/Nekogram/Nekogram")));
-        searchResultList.add(new SearchResult(20003, LocaleController.getString(R.string.Translation), LocaleController.getString(R.string.TranslationAbout), R.drawable.msg2_help, () -> Browser.openUrl(getParentActivity(), "https://neko.crowdin.com/nekogram")));
-        searchResultList.add(new SearchResult(20004, LocaleController.getString(R.string.Donate), LocaleController.getString(R.string.DonateAbout), R.drawable.msg2_help, () -> presentFragment(new NekoDonateActivity())));
-
-        return searchResultList;
     }
 
     private void fillSearchItems(ArrayList<UItem> items) {

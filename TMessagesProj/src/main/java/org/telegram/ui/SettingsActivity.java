@@ -153,6 +153,7 @@ import me.vkryl.android.animator.FactorAnimator;
 import tw.nekomimi.nekogram.helpers.PasscodeHelper;
 import tw.nekomimi.nekogram.session.SessionQr;
 import tw.nekomimi.nekogram.settings.NekoSettingsActivity;
+import tw.nekomimi.nekogram.settings.NekoSettingsSearch;
 
 import java.util.HashSet;
 
@@ -303,6 +304,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             @Override
             public void onSearchExpand() {
                 animatorSearchPageVisible.setValue(true, true);
+                // rebuilt on every open (rows come and go with toggles), never at startup
+                search.setExtraResults(NekoSettingsSearch.forMainSettings(SettingsActivity.this));
                 search.search(query = "");
                 updateActionBarVisible();
                 listView.adapter.update(false);
