@@ -275,6 +275,7 @@ public class DataUsage2Activity extends BaseFragment {
             setLayoutManager(layoutManager = new LinearLayoutManager(context));
             setAdapter(adapter = new Adapter());
             setSections();
+            org.telegram.ui.Components.liquidglass.SettingsGlass.apply(this, DataUsage2Activity.this.getResourceProvider());
             setOnItemClickListener((view, position) -> {
                 if (view instanceof Cell && position >= 0 && position < itemInners.size()) {
                     ItemInner item = itemInners.get(position);

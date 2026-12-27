@@ -1299,6 +1299,7 @@ public class CacheControlActivity extends BaseFragment implements NotificationCe
 
         };
         listView.setSections();
+        org.telegram.ui.Components.liquidglass.SettingsGlass.apply(listView, getResourceProvider());
         listView.setClipToPadding(false);
         listView.setVerticalScrollBarEnabled(false);
         listView.setLayoutManager(layoutManager = scrollCoordinator.createCommonLayoutManager(context));

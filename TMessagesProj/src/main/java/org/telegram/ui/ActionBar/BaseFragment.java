@@ -323,6 +323,7 @@ public abstract class BaseFragment {
                 ((FrameLayout) view).addView(navigationBarFadeView, lp);
             }
         }
+        org.telegram.ui.Components.liquidglass.SettingsGlass.apply(this, listViewForGlass);
 
         onViewCreated(view);
         return view;

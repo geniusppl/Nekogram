@@ -367,6 +367,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
         listView = new RecyclerListView(context);
         listView.setSections(true);
+        org.telegram.ui.Components.liquidglass.SettingsGlass.apply(listView, getResourceProvider());
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setEmptyView(emptyView);
         listView.setVerticalScrollBarEnabled(false);

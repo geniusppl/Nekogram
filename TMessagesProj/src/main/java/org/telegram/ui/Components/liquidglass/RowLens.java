@@ -6,6 +6,13 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+
+import androidx.recyclerview.widget.RecyclerView;
+
+import org.telegram.ui.Components.SeekBarView;
+import org.telegram.ui.Components.SlideChooseView;
 
 /**
  * Press lens for list rows: a rounded pane over the whole row that magnifies the row's own content on the
@@ -32,6 +39,7 @@ public final class RowLens {
 
     public void setPressed(View child, boolean pressed) {
         if (pressed) {
+            if (holdsControl(child, 2)) return; // sliders and sideways lists: a lens would fight the drag
             if (child != target) {
                 target = child;
                 lift = 0;
@@ -41,6 +49,20 @@ public final class RowLens {
         } else if (child == target) {
             spring.setPressed(false);
         }
+    }
+
+    private static boolean holdsControl(View view, int depth) {
+        if (view instanceof RecyclerView || view instanceof HorizontalScrollView
+                || view instanceof SeekBarView || view instanceof SlideChooseView) {
+            return true;
+        }
+        if (depth > 0 && view instanceof ViewGroup) {
+            final ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (holdsControl(group.getChildAt(i), depth - 1)) return true;
+            }
+        }
+        return false;
     }
 
     /** Advances the spring; call once per draw of a row. 0 for every row but a lifted one. */
