@@ -94,5 +94,66 @@ final class PanelShaders {
     /** RenderEffect over a live node: only {@code image} can be bound. */
     static final String LIVE = INPUTS + COARSE_NONE + BarShaders.MATH + BODY;
 
+    /*
+     * SNAPSHOT for a menu that is flowing out of its control (engine.ts blobRect, blobSoft, melt, selfShape):
+     * the panel's rect melted into the control's, plus the resting popup's shadow. Everything else is shared,
+     * so with the control gone it paints the same glass as SNAPSHOT.
+     */
+    private static final String GOOEY_SHAPE = """
+        uniform float4 trig;     // the control: centre from the panel's, half size, dp
+        uniform float3 trigLook; // its radius dp, bridge softness dp (0 = no control), its glass's cover
+        uniform float3 trigNeck; // neck width dp, edge fade amount, fade reach
+        uniform float shadow;
+        float3 trigShape(float2 q) {
+            float2 p = q-trig.xy;
+            float r = min(trigLook.x,min(trig.z,trig.w));
+            float2 v = abs(p)-(trig.zw-r);
+            float2 m = max(v,0.0);
+            float d = length(m)+min(max(v.x,v.y),0.0)-r;
+            float2 n = length(m)>0.0001 ? m/length(m) : (v.x>v.y ? float2(1,0) : float2(0,1));
+            n *= float2(p.x<0.0 ? -1.0 : 1.0, p.y<0.0 ? -1.0 : 1.0);
+            return float3(n,d);
+        }
+        float trigSoft(float2 q) {
+            float k = trigLook.y;
+            if (trigNeck.x>0.0) {
+                float n = (q.x-trig.x)/trigNeck.x;
+                k *= exp(0.2-sqrt(n*n+0.04));
+            }
+            if (trigNeck.y>0.0) {
+                float back = smoothstep(-trig.w,-trig.w+2.0*trig.w*max(trigNeck.z,0.01),(q.y-trig.y)*sign(-trig.y));
+                k *= mix(1.0,back,trigNeck.y);
+            }
+            return max(k,0.001);
+        }
+        float3 shape(float2 q) {
+            float3 b = rectShape(q);
+            if (trigLook.y<=0.0) return b;
+            float3 t = trigShape(q);
+            float k = trigSoft(q);
+            float h = clamp(0.5+0.5*(t.z-b.z)/k,0.0,1.0);
+            float2 n = mix(t.xy,b.xy,h);
+            return float3(n/max(length(n),0.0001),mix(t.z,b.z,h)-k*h*(1.0-h));
+        }
+        float trigCover(float2 q) {
+            if (trigLook.y<=0.0) return 1.0;
+            float w = clamp(0.5+0.5*(rectShape(q).z-trigShape(q).z)/max(trigLook.y,1.0),0.0,1.0);
+            return mix(1.0,trigLook.z,w);
+        }
+        """;
+    static final String GOOEY = gooey();
+
+    private static String gooey() {
+        return SNAPSHOT
+                .replace("float3 shape(float2 q) {", "float3 rectShape(float2 q) {")
+                .replace("float3 face(float2 p) {", GOOEY_SHAPE + "float3 face(float2 p) {")
+                .replace("if (a<=0.0) return half4(under*opacity);",
+                        "float4 dropped = float4(0,0,0,shadow*(1.0-smoothstep(-10.0,10.0,shape(q-float2(0,3)).z)));\n"
+                        + "if (a<=0.0) return half4(dropped*(trigCover(q)*opacity));")
+                .replace("return half4(mix(under,glass,a)*opacity);",
+                        "return half4((glass*a+dropped*(1.0-a))*(trigCover(q)*opacity));");
+    }
+
+
     private PanelShaders() {}
 }

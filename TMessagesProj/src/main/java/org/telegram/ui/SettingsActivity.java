@@ -334,6 +334,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         listView.adapter.setApplyBackground(false);
         listView.setSections();
         listView.setSectionsDrawBackground(true);
+        org.telegram.ui.Components.liquidglass.ListGlass.apply(listView,
+                tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SETTINGS, getResourceProvider());
         BaseFragmentSimpleGlass.setListViewParams(listView, 0, 0, dp(12), additionNavigationBarHeight);
         listView.setClipToPadding(false);
         listView.addOnScrollListener(new RecyclerView.OnScrollListener() {

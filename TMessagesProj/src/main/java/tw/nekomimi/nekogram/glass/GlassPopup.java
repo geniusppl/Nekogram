@@ -91,7 +91,7 @@ public final class GlassPopup {
         private final RectF area = new RectF();
         private Object lguiLens;
         /** M3: a sharp + frosted picture taken once as the popup opens. */
-        private PanelGlass.Snapshot snapshot;
+        PanelGlass.Snapshot snapshot;
         private final PanelGlass.Painter panel = new PanelGlass.Painter();
 
         public Background(View host, @Nullable Drawable original) {

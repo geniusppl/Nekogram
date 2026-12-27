@@ -53,6 +53,7 @@ import androidx.annotation.Nullable;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.ui.Components.liquidglass.PanelGlass;
 
 import java.util.ArrayList;
 import java.util.WeakHashMap;
@@ -277,9 +278,8 @@ public final class GlassPopupGooey {
         if (Build.VERSION.SDK_INT < 33 || window == null || anchor == null || blur == null || backgrounds.isEmpty()) {
             return false;
         }
-        // M3 menus open with the spring pop and wear the M3 material; with that switch off the gooey flow is back
-        if (!NekoGlass.isLguiStyle() || !LguiDebug.menuFlowOn() || broken
-                || org.telegram.ui.Components.liquidglass.PanelGlass.on(LguiDebug.KEY_M3_MENU)) {
+        // the motion follows its own switch only; which glass it wears follows the M3 menu switch (drawGlass)
+        if (!NekoGlass.isLguiStyle() || !LguiDebug.menuFlowOn() || broken) {
             return false;
         }
         final View root = anchor.getRootView();
@@ -369,6 +369,7 @@ public final class GlassPopupGooey {
     private final Matrix matrix = new Matrix();
     private final LguiRestGlass.Lens lens = new LguiRestGlass.Lens();
     private RenderNode node;
+    private final PanelGlass.GooeyPainter m3Glass = new PanelGlass.GooeyPainter();
     private final int[] loc = new int[2];
     private final int[] rootLoc = new int[2];
     private final RectF a = new RectF(), c = new RectF(), area = new RectF();
@@ -796,6 +797,10 @@ public final class GlassPopupGooey {
             if (area.width() < 2 || area.height() < 2) {
                 return;
             }
+            // M3 menus flow in the same material they rest in, so nothing changes when the popup takes over
+            if (panel.snapshot != null && PanelGlass.on(LguiDebug.KEY_M3_MENU) && drawM3(canvas)) {
+                return;
+            }
             // at most 1 px per dp
             final float s = Math.min(1f, 1f / density);
             final int w = Math.max(1, (int) Math.ceil(area.width() * s));
@@ -856,6 +861,15 @@ public final class GlassPopupGooey {
             FileLog.e(e);
             fail();
         }
+    }
+
+    /** The same blob in the M3 material, at full resolution over the picture the popup rests on. */
+    private boolean drawM3(Canvas canvas) {
+        final float cover = clamp(bridge.x);
+        return m3Glass.draw(canvas, area, blobCx, blobCy, Math.max(blobHx, 0.5f), Math.max(blobHy, 0.5f), blobR,
+                bodyCx, bodyCy, Math.max(bodyHx, 0.5f), Math.max(bodyHy, 0.5f),
+                cover > 0.002f ? blobK : 0f, cover, neckW, fadeAmount, SMALL_EDGE_REACH,
+                panel.snapshot, rootLoc[0], rootLoc[1], panel.color | 0xFF000000);
     }
 
     private void fail() {

@@ -65,6 +65,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int dbgM3InputRow = rowId++;
     private final int dbgM3CardsRow = rowId++;
     private final int dbgM3ClearRow = rowId++;
+    private final int dbgM3SettingsRow = rowId++;
+    private final int dbgM3ContactsRow = rowId++;
 
     private GlassPreviewCell glassPreview;
 
@@ -130,6 +132,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 items.add(UItem.asCheck(dbgM3TopRow, "调试：M3 顶栏玻璃").slug("nekoDbgM3TopBar").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_TOP)));
                 items.add(UItem.asCheck(dbgM3InputRow, "调试：M3 输入栏玻璃").slug("nekoDbgM3Input").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT)));
                 items.add(UItem.asCheck(dbgM3CardsRow, "调试：M3 会话卡片玻璃").slug("nekoDbgM3Cards").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CARDS)));
+                items.add(UItem.asCheck(dbgM3SettingsRow, "调试：M3 设置主页玻璃").slug("nekoDbgM3Settings").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SETTINGS)));
+                items.add(UItem.asCheck(dbgM3ContactsRow, "调试：M3 联系人页玻璃").slug("nekoDbgM3Contacts").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CONTACTS)));
                 items.add(UItem.asCheck(dbgM3ClearRow, "调试：M3 面板全透明（零磨砂零底色）").slug("nekoDbgM3Clear").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CLEAR)));
                 items.add(UItem.asCheck(dbgCardShadowRow, "调试：聊天卡片阴影").slug("nekoDbgLguiCardShadow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW)));
                 items.add(UItem.asCheck(dbgOtherRow, "调试：其他玻璃（标题栏/搜索框/输入框）").slug("nekoDbgLguiOther").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_OTHER)));
@@ -267,7 +271,7 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 listView.adapter.notifyItemChanged(position, PARTIAL);
                 parentLayout.rebuildAllFragmentViews(false, false);
             });
-        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow || id == dbgMenuFlowRow || id == dbgTabCheapRow || id == dbgBarCheapRow || id == dbgBarLensRow || id == dbgTabsLensRow || id == dbgM2LegacyMotionRow || id == dbgM2TabsLegacyMotionRow || id == dbgM3MenuRow || id == dbgM3DialogRow || id == dbgM3SheetRow || id == dbgM3TopRow || id == dbgM3InputRow || id == dbgM3CardsRow || id == dbgM3ClearRow) {
+        } else if (id == dbgBarRow || id == dbgTabsRow || id == dbgCardShadowRow || id == dbgOtherRow || id == dbgHudRow || id == dbgMenuFlowRow || id == dbgTabCheapRow || id == dbgBarCheapRow || id == dbgBarLensRow || id == dbgTabsLensRow || id == dbgM2LegacyMotionRow || id == dbgM2TabsLegacyMotionRow || id == dbgM3MenuRow || id == dbgM3DialogRow || id == dbgM3SheetRow || id == dbgM3TopRow || id == dbgM3InputRow || id == dbgM3CardsRow || id == dbgM3ClearRow || id == dbgM3SettingsRow || id == dbgM3ContactsRow) {
             final String key = id == dbgBarRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR
                     : id == dbgTabsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS
                     : id == dbgCardShadowRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_CARD_SHADOW
@@ -286,6 +290,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                     : id == dbgM3InputRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT
                     : id == dbgM3CardsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CARDS
                     : id == dbgM3ClearRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CLEAR
+                    : id == dbgM3SettingsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SETTINGS
+                    : id == dbgM3ContactsRow ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CONTACTS
                     : tw.nekomimi.nekogram.glass.LguiDebug.KEY_HUD;
             final boolean on = tw.nekomimi.nekogram.glass.LguiDebug.toggle(key);
             if (view instanceof TextCheckCell) {

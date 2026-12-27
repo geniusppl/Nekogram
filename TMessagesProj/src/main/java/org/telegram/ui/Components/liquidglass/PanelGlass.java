@@ -188,6 +188,62 @@ public final class PanelGlass {
         }
     }
 
+    // ---------------------------------------------------------------- menu flow (GlassPopupGooey)
+
+    /**
+     * The snapshot material on a menu that is still flowing out of its control: the panel melted into the
+     * control's rect, with the soft shadow the resting popup has. A failure here only drops this painter.
+     */
+    public static final class GooeyPainter {
+        private static boolean gooeyBroken;
+        private Object shader;
+        private final Paint paint = new Paint();
+
+        /** All geometry in canvas px. softness 0 = the control is gone, the panel alone. */
+        public boolean draw(Canvas canvas, RectF area, float cx, float cy, float hx, float hy, float radius,
+                            float trigCx, float trigCy, float trigHx, float trigHy,
+                            float softness, float trigCover, float neck, float fade, float reach,
+                            Snapshot snapshot, float originX, float originY, int color) {
+            if (broken || gooeyBroken || Build.VERSION.SDK_INT < 33 || snapshot == null || !canvas.isHardwareAccelerated()) {
+                return false;
+            }
+            try {
+                snapshot.origin(originX, originY);
+                drawImpl(canvas, area, cx, cy, hx, hy, radius, trigCx, trigCy, trigHx, trigHy,
+                        softness, trigCover, neck, fade, reach, snapshot, color);
+                return true;
+            } catch (RuntimeException e) {
+                gooeyBroken = true;
+                FileLog.e(e);
+                return false;
+            }
+        }
+
+        @TargetApi(33)
+        private void drawImpl(Canvas canvas, RectF area, float cx, float cy, float hx, float hy, float radius,
+                              float trigCx, float trigCy, float trigHx, float trigHy,
+                              float softness, float trigCover, float neck, float fade, float reach,
+                              Snapshot snapshot, int color) {
+            if (shader == null) {
+                shader = new RuntimeShader(PanelShaders.GOOEY);
+                paint.setShader((RuntimeShader) shader);
+            }
+            final RuntimeShader s = (RuntimeShader) shader;
+            final float d = AndroidUtilities.density;
+            final boolean dark = luminance(color) < .5f;
+            s.setInputShader("image", snapshot.sharp);
+            s.setInputShader("mip", snapshot.frost);
+            // the same numbers Painter rests with
+            final float cover = clear() ? 0 : dark ? .70f : .60f;
+            uniforms(s, d, cx, cy, hx, hy, radius, radius, radius, radius, dark, clear() ? 0 : .89f, color, cover, 0, 0, 1, 0);
+            s.setFloatUniform("trig", (trigCx - cx) / d, (trigCy - cy) / d, trigHx / d, trigHy / d);
+            s.setFloatUniform("trigLook", Math.min(trigHx, trigHy) / d, softness / d, trigCover);
+            s.setFloatUniform("trigNeck", neck / d, fade, reach);
+            s.setFloatUniform("shadow", (dark ? 0x90 : 0x38) / 255f);
+            canvas.drawRect(area, paint);
+        }
+    }
+
     @TargetApi(33)
     private static void uniforms(RuntimeShader s, float density, float cx, float cy, float hx, float hy,
                                  float tl, float tr, float br, float bl, boolean dark, float frost,
@@ -355,7 +411,7 @@ public final class PanelGlass {
         canvas.drawBitmap(face, null, faceDst, facePaint);
     }
 
-    private static Bitmap bakeCardFace(int w, int h, float radius, boolean dark, float d) {
+    static Bitmap bakeCardFace(int w, int h, float radius, boolean dark, float d) {
         final Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         final Canvas c = new Canvas(bitmap);
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -437,6 +437,23 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setAdapter(listViewAdapter);
         listView.setClipToPadding(false);
+        org.telegram.ui.Components.liquidglass.ListGlass.apply(listView,
+                tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CONTACTS, getResourceProvider());
+        if (org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_CONTACTS)) {
+            // the flat grey captions would cut a solid band across the backdrop
+            listView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+                @Override
+                public void onChildViewAttachedToWindow(@NonNull View view) {
+                    if (view instanceof org.telegram.ui.Cells.GraySectionCell) {
+                        view.setBackgroundColor(0);
+                    }
+                }
+
+                @Override
+                public void onChildViewDetachedFromWindow(@NonNull View view) {
+                }
+            });
+        }
         scrollHelper = new RecyclerAnimationScrollHelper(listView, layoutManager);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 

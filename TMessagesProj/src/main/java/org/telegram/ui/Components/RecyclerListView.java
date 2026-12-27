@@ -1404,6 +1404,35 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             return;
         }
         child.setPressed(pressed);
+        if (nekoRowLens != null) {
+            // headers and captions are pressable to the list but not rows: no lens on them
+            final ViewHolder holder = findContainingViewHolder(child);
+            nekoRowLens.setPressed(child, pressed && holder != null && getAdapter() instanceof SelectionAdapter
+                    && ((SelectionAdapter) getAdapter()).isEnabled(holder));
+        }
+    }
+
+    private org.telegram.ui.Components.liquidglass.RowLens nekoRowLens;
+
+    /** Liquid Glass lists: the press lens on the touched row, null for none. */
+    public void setNekoRowLens(org.telegram.ui.Components.liquidglass.RowLens lens) {
+        nekoRowLens = lens;
+    }
+
+    private boolean nekoDrawRow(Canvas canvas, View child, long drawingTime) {
+        final float lift = nekoRowLens == null ? 0 : nekoRowLens.step(child);
+        if (lift < .005f || Build.VERSION.SDK_INT < 26) {
+            return super.drawChild(canvas, child, drawingTime);
+        }
+        canvas.save();
+        nekoRowLens.clipAround(canvas, child, lift);
+        super.drawChild(canvas, child, drawingTime);
+        canvas.restore();
+        canvas.save();
+        nekoRowLens.beginLens(canvas, child, lift);
+        final boolean result = super.drawChild(canvas, child, drawingTime);
+        canvas.restore();
+        return result;
     }
 
     protected boolean allowSelectChildAtPosition(float x, float y) {
@@ -2743,11 +2772,11 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         if (sectionsItemDecoration != null && !ignoreClipChild) {
             canvas.save();
             clipChild(canvas, child);
-            boolean r = super.drawChild(canvas, child, drawingTime);
+            boolean r = nekoDrawRow(canvas, child, drawingTime);
             canvas.restore();
             return r;
         } else {
-            return super.drawChild(canvas, child, drawingTime);
+            return nekoDrawRow(canvas, child, drawingTime);
         }
     }
 
