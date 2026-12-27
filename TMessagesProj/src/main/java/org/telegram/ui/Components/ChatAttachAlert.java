@@ -1715,6 +1715,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             glassBlurredSource = glassCaptureSourceCanvas.getSource(GlassCaptureSourceCanvas.SourceIndex.BLURRED);
 
             iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlass, iBlur3SourceGlassFrosted, iBlur3SourceColor);
+            iBlur3FactoryLiquidGlass.setNekoSurface(org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable.NEKO_SHEET);
             iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(true);
             iBlur3FactoryLiquidGlass.setOutset(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? dp(8) : dp(48));
 
@@ -1727,6 +1728,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
             iBlur3SourceGlassFrosted = null;
             iBlur3SourceGlass = null;
             iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
+            iBlur3FactoryLiquidGlass.setNekoSurface(org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable.NEKO_SHEET);
             iBlur3FactoryFrostedLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
         }
         iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
