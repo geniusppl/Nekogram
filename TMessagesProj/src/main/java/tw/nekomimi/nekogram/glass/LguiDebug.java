@@ -62,6 +62,8 @@ public final class LguiDebug {
     public static final String KEY_M3_CONTACTS = "nekoDbgM3Contacts";
     public static final String KEY_M3_SWITCH = "nekoDbgM3Switch";
     private static boolean m3Switch = true;
+    public static final String KEY_M3_SEARCH = "nekoDbgM3Search";
+    private static boolean m3Search = true;
     private static boolean m3Settings = true, m3Contacts = true;
     private static boolean m3Menu = true, m3Dialog = true, m3Sheet = true, m3Top = true, m3Input = true, m3Cards = true, m3Clear;
     private static boolean loaded;
@@ -99,6 +101,7 @@ public final class LguiDebug {
             m3Settings = p.getBoolean(KEY_M3_SETTINGS, true);
             m3Contacts = p.getBoolean(KEY_M3_CONTACTS, true);
             m3Switch = p.getBoolean(KEY_M3_SWITCH, true);
+            m3Search = p.getBoolean(KEY_M3_SEARCH, true);
         } catch (Throwable ignore) {
         }
     }
@@ -259,6 +262,7 @@ public final class LguiDebug {
             case KEY_M3_SETTINGS: return m3Settings;
             case KEY_M3_CONTACTS: return m3Contacts;
             case KEY_M3_SWITCH: return m3Switch;
+            case KEY_M3_SEARCH: return m3Search;
             default: return hud;
         }
     }
@@ -288,6 +292,7 @@ public final class LguiDebug {
             case KEY_M3_SETTINGS: m3Settings = v; break;
             case KEY_M3_CONTACTS: m3Contacts = v; break;
             case KEY_M3_SWITCH: m3Switch = v; break;
+            case KEY_M3_SEARCH: m3Search = v; break;
             default: hud = v; break;
         }
         try {

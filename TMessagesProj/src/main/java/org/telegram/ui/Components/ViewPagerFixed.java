@@ -1433,6 +1433,14 @@ public class ViewPagerFixed extends FrameLayout {
                 }
 
 
+                if (glassSearchChips) {
+                    final float r = dp(14);
+                    glassChipPaint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText,
+                            resourcesProvider), .08f));
+                    canvas.drawRoundRect(dp(4), getHeight() / 2f - r, getWidth() - dp(4),
+                            getHeight() / 2f + r, r, r, glassChipPaint);
+                }
+
                 int counterWidth;
                 int countWidth;
                 String counterText;
@@ -1752,20 +1760,7 @@ public class ViewPagerFixed extends FrameLayout {
             adapter = new ListAdapter(context);
             adapter.setHasStableIds(hasStableIds);
             listView.setAdapter(adapter);
-            listView.setOnItemClickListener((view, position, x, y) -> {
-                if (delegate != null && !delegate.canPerformActions()) {
-                    return;
-                }
-                TabView tabView = (TabView) view;
-                if (position == currentPosition && delegate != null) {
-                    delegate.onSamePageSelected();
-                    return;
-                }
-                if (preTabClick != null && preTabClick.run(tabView.currentTab.id, position)) {
-                    return;
-                }
-                scrollToTab(tabView.currentTab.id, position);
-            });
+            listView.setOnItemClickListener((view, position, x, y) -> clickTab(((TabView) view).currentTab.id, position));
             listView.setOnItemLongClickListener((view, position) -> {
                 if (onTabLongClick == null) {
                     return false;
@@ -1793,6 +1788,30 @@ public class ViewPagerFixed extends FrameLayout {
         private Utilities.Callback2Return<Integer, Integer, Boolean> preTabClick;
         public void setPreTabClick(Utilities.Callback2Return<Integer, Integer, Boolean> listener) {
             preTabClick = listener;
+        }
+
+        private boolean glassSearchChips;
+        private Paint glassChipPaint;
+
+        public void setGlassSearchChips() {
+            glassSearchChips = true;
+            glassChipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            invalidate();
+        }
+
+        public void clickSearchTab(int id) {
+            final int position = idToPosition.get(id, -1);
+            if (isEnabled() && !isInHiddenMode && position >= 0) clickTab(id, position);
+        }
+
+        private void clickTab(int id, int position) {
+            if (delegate != null && !delegate.canPerformActions()) return;
+            if (position == currentPosition && delegate != null) {
+                delegate.onSamePageSelected();
+                return;
+            }
+            if (preTabClick != null && preTabClick.run(id, position)) return;
+            scrollToTab(id, position);
         }
 
         public boolean isAnimatingIndicator() {

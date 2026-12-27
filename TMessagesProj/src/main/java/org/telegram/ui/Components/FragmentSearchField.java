@@ -5,12 +5,14 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -41,6 +43,8 @@ import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Adapters.FiltersView;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+import org.telegram.ui.Components.liquidglass.SearchDropFace;
+import org.telegram.ui.Components.liquidglass.SearchMotion;
 
 import java.util.ArrayList;
 
@@ -185,10 +189,178 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     }
 
     private Drawable bg;
+    private SearchMotion glassMotion;
+    private SearchDropFace dropFace;
+    private ImageView[] drops;
+    private boolean glassIdle;
+    private int glassFit;
+    private int glassSpace;
+    private int glassTint;
+    private boolean glassDark;
+    private final Runnable bud = () -> {
+        if (glassIdle && isShown() && editTextReady() && glassFit >= 2 && ValueAnimator.areAnimatorsEnabled()) {
+            glassMotion.setApart(true, SystemClock.uptimeMillis());
+            invalidate();
+        }
+    };
+
+    private boolean editTextReady() {
+        return editText.hasFocus() && editText.length() == 0 && currentSearchFilters.isEmpty();
+    }
+
+    /** A shortcut to a real tab; no duplicate searches or custom selection state. */
+    public void setGlassSearchShortcuts(int[] icons, CharSequence[] labels, java.util.function.IntConsumer choose) {
+        glassMotion = new SearchMotion();
+        dropFace = new SearchDropFace();
+        drops = new ImageView[SearchMotion.MAX_DROPS];
+        for (int i = 0; i < drops.length; i++) {
+            final int index = i;
+            ImageView view = drops[i] = new ImageView(getContext());
+            view.setScaleType(ImageView.ScaleType.CENTER);
+            view.setImageResource(icons[i]);
+            view.setContentDescription(labels[i]);
+            view.setFocusable(true);
+            view.setVisibility(INVISIBLE);
+            view.setOnClickListener(v -> {
+                if (glassIdle && editTextReady()) choose.accept(index);
+            });
+            addView(view, LayoutHelper.createFrame(SearchMotion.DROP_DP, SearchMotion.DROP_DP,
+                    Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 0, 0, 0, 0));
+        }
+        updateColors();
+    }
+
+    /** True when typing has to finish melting a visible row before revealing results. */
+    public boolean isGlassSearchBudding() { return glassMotion != null && glassMotion.startedBudding(); }
+
+    public void setGlassSearchIdle(boolean idle) {
+        if (glassMotion == null) return;
+        idle &= editTextReady();
+        if (glassIdle == idle) return;
+        glassIdle = idle;
+        removeCallbacks(bud);
+        if (idle) {
+            postDelayed(bud, SearchMotion.WAIT_MS);
+        } else {
+            glassMotion.setApart(false, SystemClock.uptimeMillis());
+            for (ImageView drop : drops) drop.setVisibility(INVISIBLE);
+        }
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (glassMotion != null) {
+            removeCallbacks(bud);
+            glassIdle = false;
+            glassMotion.reset();
+            glassSpace = 0;
+            closeIcon.setTranslationX(0);
+            for (ImageView drop : drops) drop.setVisibility(INVISIBLE);
+            checkUi_editTextPaddings();
+        }
+        super.onDetachedFromWindow();
+    }
+
+    private boolean drawGlassBuds(Canvas canvas) {
+        if (glassMotion == null) return false;
+        if (!ValueAnimator.areAnimatorsEnabled() || !canvas.isHardwareAccelerated() || glassFit < 2) {
+            glassMotion.reset();
+        }
+        if (glassMotion.step(SystemClock.uptimeMillis(), glassFit)) postInvalidateOnAnimation();
+        final float d = getResources().getDisplayMetrics().density;
+        final float pitch = dp(SearchMotion.DROP_DP + SearchMotion.GAP_DP);
+        final float dir = LocaleController.isRTL ? -1 : 1;
+        final int space = Math.round(glassMotion.body() * glassFit * pitch);
+        if (glassSpace != space) {
+            glassSpace = space;
+            // Only crop the text on motion frames. Avoid setting EditText padding / requesting layout.
+            updateTextClip();
+            closeIcon.setTranslationX(-dir * space);
+        }
+        if (!glassMotion.startedBudding() && space == 0) {
+            if (canvas.isHardwareAccelerated() && blurredBackgroundDrawable != null
+                    && blurredBackgroundDrawable.getAlpha() == 0) {
+                // Glass face for the closed field without waking or compiling a blur at cold start.
+                dropFace.begin(getPaddingLeft(), getPaddingTop(), getWidth() - getPaddingRight(),
+                        getHeight() - getPaddingBottom());
+                dropFace.draw(canvas, d, glassTint, glassDark, false);
+                for (ImageView drop : drops) if (drop.getVisibility() != INVISIBLE) drop.setVisibility(INVISIBLE);
+                return true;
+            }
+            for (ImageView drop : drops) if (drop.getVisibility() != INVISIBLE) drop.setVisibility(INVISIBLE);
+            return false;
+        }
+        final float left = getPaddingLeft(), right = getWidth() - getPaddingRight();
+        final float top = getPaddingTop(), bottom = getHeight() - getPaddingBottom();
+        final float radius = (bottom - top) / 2f, y = (top + bottom) / 2f;
+        final float edge = dir > 0 ? right : left;
+        dropFace.begin(left + (dir < 0 ? space : 0), top, right - (dir > 0 ? space : 0), bottom);
+        float priorX = edge - dir * (space + radius), priorR = radius;
+        final float firstX = edge - dir * ((glassFit - 1) * pitch + radius);
+        for (int i = 0; i < drops.length; i++) {
+            final ImageView drop = drops[i];
+            final float travel = i < glassFit ? glassMotion.travel(i) : 0;
+            final float focus = SearchMotion.icon(travel);
+            // Keep the real click targets and accessibility bounds on the visible icons only.
+            final int visibility = glassIdle && focus > .02f ? VISIBLE : INVISIBLE;
+            if (drop.getVisibility() != visibility) drop.setVisibility(visibility);
+            if (travel <= .001f) continue;
+            final float targetX = firstX + dir * (pitch * i);
+            final float x = (firstX + targetX) / 2f + (targetX - firstX) / 2f * travel;
+            final float r = radius * SearchMotion.size(i, travel);
+            final float bridge = (bottom - top) * .26f * Math.min(1, travel / .15f)
+                    * Math.min(1, Math.max(0, (1 - travel) / .2f)) * (glassIdle ? 1 : .4f);
+            dropFace.add(x, y, r, priorX, priorR, bridge);
+            priorX = x;
+            priorR = r;
+            if (visibility == VISIBLE) {
+                drop.setTranslationX(x - (drop.getLeft() + drop.getWidth() / 2f));
+                drop.setAlpha(focus);
+                final float scale = .4f + .6f * focus;
+                drop.setScaleX(scale);
+                drop.setScaleY(scale);
+            }
+        }
+        canvas.save();
+        dropFace.clip(canvas);
+        drawSearchBackground(canvas); // fixed drawable bounds, same shared glass source
+        canvas.restore();
+        dropFace.draw(canvas, d, glassTint, glassDark,
+                blurredBackgroundDrawable != null && blurredBackgroundDrawable.getAlpha() > 0);
+        if (!glassIdle) {
+            for (int i = 0; i < glassFit; i++) {
+                final float t = glassMotion.travel(i), focus = SearchMotion.icon(t);
+                if (focus <= .02f) continue;
+                final float x = firstX + dir * pitch * i * (1 + t) / 2f;
+                final Drawable icon = drops[i].getDrawable();
+                canvas.save();
+                canvas.translate(x, y);
+                final float size = .4f + .6f * focus;
+                canvas.scale(size, size);
+                icon.copyBounds(dropIconBounds);
+                final int rr = dp(11);
+                icon.setBounds(-rr, -rr, rr, rr);
+                icon.setAlpha(Math.round(255 * focus));
+                icon.draw(canvas);
+                icon.setBounds(dropIconBounds);
+                icon.setAlpha(255);
+                canvas.restore();
+            }
+        }
+        return true;
+    }
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
         canvas.save();
+        final boolean buds = drawGlassBuds(canvas);
+        if (!buds) drawSearchBackground(canvas);
+        super.dispatchDraw(canvas);
+        canvas.restore();
+    }
+
+    private void drawSearchBackground(Canvas canvas) {
         if (bg != null) {
             bg.setBounds(
                 getPaddingLeft(),
@@ -198,7 +370,8 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
             );
             bg.draw(canvas);
         }
-        if (blurredBackgroundDrawable != null) {
+        if (blurredBackgroundDrawable != null
+                && (glassMotion == null || blurredBackgroundDrawable.getAlpha() != 0)) {
             blurredBackgroundDrawable.setBounds(
                     getPaddingLeft() - dp(4),
                     getPaddingTop() - dp(4),
@@ -206,8 +379,6 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
                     (getHeight() - getPaddingBottom()) + dp(4));
             blurredBackgroundDrawable.draw(canvas);
         }
-        super.dispatchDraw(canvas);
-        canvas.restore();
     }
 
     public void setupBlurredBackground(BlurredBackgroundDrawable drawable) {
@@ -239,6 +410,17 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        if (glassMotion != null) {
+            final int count = Math.min(SearchMotion.MAX_DROPS, Math.max(0,
+                    (getMeasuredWidth() - getPaddingLeft() - getPaddingRight() - dp(SearchMotion.MIN_BODY_DP))
+                            / dp(SearchMotion.DROP_DP + SearchMotion.GAP_DP)));
+            if (glassFit != count) {
+                glassFit = count;
+                glassMotion.reset();
+                removeCallbacks(bud);
+                if (glassIdle && glassFit >= 2) postDelayed(bud, SearchMotion.WAIT_MS);
+            }
+        }
         checkUi_editTextPaddings();
     }
 
@@ -250,13 +432,18 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         final int pLeft = LocaleController.isRTL ? pEnd : pStart;
         final int pRight = LocaleController.isRTL ? pStart : pEnd;
 
-        AndroidUtilities.rectTmp2.set(
-            pLeft, 0,
-            editText.getMeasuredWidth() - pRight,
-            editText.getMeasuredHeight()
-        );
-        editText.setClipBounds(AndroidUtilities.rectTmp2);
         editText.setPadding(pLeft, 0, pRight, 0);
+        updateTextClip();
+    }
+
+    private final android.graphics.Rect textClip = new android.graphics.Rect();
+    private final android.graphics.Rect dropIconBounds = new android.graphics.Rect();
+
+    private void updateTextClip() {
+        final int left = editText.getPaddingLeft() + (LocaleController.isRTL ? glassSpace : 0);
+        final int right = editText.getMeasuredWidth() - editText.getPaddingRight() - (LocaleController.isRTL ? 0 : glassSpace);
+        textClip.set(left, 0, Math.max(left, right), editText.getMeasuredHeight());
+        editText.setClipBounds(textClip);
     }
 
     public boolean isSectionBackground;
@@ -279,6 +466,12 @@ public class FragmentSearchField extends FrameLayout implements FactorAnimator.T
         bg = isSectionBackground ?
             Theme.createRoundRectDrawableShadowed(dp(20), getThemedColor(Theme.key_windowBackgroundWhite)) :
             Theme.createRoundRectDrawable(dp(20), isWhiteBackground ? getThemedColor(Theme.key_windowBackgroundWhite) : getThemedColor(Theme.key_windowBackgroundWhiteBlackText, isDark ? 0.07f : 0.05f));
+        if (drops != null) {
+            glassTint = getThemedColor(Theme.key_windowBackgroundWhite);
+            final int glassInk = getThemedColor(Theme.key_windowBackgroundWhiteBlackText);
+            glassDark = isDark;
+            for (ImageView drop : drops) drop.setColorFilter(glassInk);
+        }
         searchIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
         closeIcon.setColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteBlackText, 0.6f), PorterDuff.Mode.MULTIPLY);
         closeIcon.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(17)));

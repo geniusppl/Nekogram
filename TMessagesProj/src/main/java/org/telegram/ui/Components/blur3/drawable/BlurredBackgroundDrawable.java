@@ -363,7 +363,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     private final GlassRimRenderer rimRenderer = new GlassRimRenderer();
 
     // ---- Nekogram M3: which surface this glass is, for its material and debug switch ----
-    public static final int NEKO_OTHER = 0, NEKO_TOP = 1, NEKO_INPUT = 2, NEKO_MENU = 3, NEKO_SHEET = 4;
+    public static final int NEKO_OTHER = 0, NEKO_TOP = 1, NEKO_INPUT = 2, NEKO_MENU = 3, NEKO_SHEET = 4, NEKO_SEARCH = 5;
     private int nekoSurface;
     /** The M3 material drew its own rim in this draw. */
     private boolean nekoOwnRim;
@@ -379,7 +379,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         final String key = nekoSurface == NEKO_TOP ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_TOP
                 : nekoSurface == NEKO_INPUT ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT
                 : nekoSurface == NEKO_MENU ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_MENU
-                : nekoSurface == NEKO_SHEET ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SHEET : null;
+                : nekoSurface == NEKO_SHEET ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SHEET
+                : nekoSurface == NEKO_SEARCH ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SEARCH : null;
         return key != null && org.telegram.ui.Components.liquidglass.PanelGlass.on(key);
     }
     @Nullable private GlassRim rim;
@@ -1247,7 +1248,8 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     nekoRect.set(boundProps.boundsWithPadding);
                     final float[] r = boundProps.radii;
                     if (nekoPainter.draw(canvas, nekoRect, r[0], r[2], r[4], r[6], bitmapShader, bitmapShader,
-                            BlurredBackgroundDrawable.this.backgroundColor | 0xFF000000, 0, alpha / 255f)) {
+                            BlurredBackgroundDrawable.this.backgroundColor | 0xFF000000, 0, alpha / 255f,
+                            nekoSurface == NEKO_SEARCH)) {
                         nekoOwnRim = true;
                         return;
                     }
@@ -1871,7 +1873,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     liquidGlassEffect.clearArrow();
                 }
                 liquidGlassEffect.setLguiFloating(lguiFloating);
-                liquidGlassEffect.setNekoPanel(!boundProps.hasArrow() && nekoOn());
+                liquidGlassEffect.setNekoPanel(!boundProps.hasArrow() && nekoOn(), nekoSurface == NEKO_SEARCH);
                 liquidGlassEffect.update(
                     body.width(), body.height(),
                     body.left - b.left, body.top - b.top,

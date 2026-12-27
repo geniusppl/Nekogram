@@ -157,9 +157,14 @@ public final class PanelGlass {
         /** Same over shaders already placed in canvas coordinates. */
         public boolean draw(Canvas canvas, RectF rect, float tl, float tr, float br, float bl,
                             Shader sharp, Shader frost, int color, float dim, float alpha) {
+            return draw(canvas, rect, tl, tr, br, bl, sharp, frost, color, dim, alpha, false);
+        }
+
+        public boolean draw(Canvas canvas, RectF rect, float tl, float tr, float br, float bl,
+                            Shader sharp, Shader frost, int color, float dim, float alpha, boolean search) {
             if (broken || Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated() || rect.isEmpty()) return false;
             try {
-                drawImpl(canvas, rect, tl, tr, br, bl, sharp, frost, color, dim, alpha);
+                drawImpl(canvas, rect, tl, tr, br, bl, sharp, frost, color, dim, alpha, search);
                 return true;
             } catch (RuntimeException e) {
                 broken = true;
@@ -170,7 +175,7 @@ public final class PanelGlass {
 
         @TargetApi(33)
         private void drawImpl(Canvas canvas, RectF rect, float tl, float tr, float br, float bl,
-                              Shader sharp, Shader frost, int color, float dim, float alpha) {
+                              Shader sharp, Shader frost, int color, float dim, float alpha, boolean search) {
             if (shader == null) {
                 shader = new RuntimeShader(PanelShaders.SNAPSHOT);
                 LguiDebug.shNew++;
@@ -181,7 +186,7 @@ public final class PanelGlass {
             s.setInputShader("image", sharp);
             s.setInputShader("mip", frost);
             // glass-popup.tsx / glass-dialog.tsx: 60% tint (dark: 70%), frost mix 0.89
-            final float cover = clear() ? 0 : dark ? .70f : .60f;
+            final float cover = clear() ? 0 : search ? .74f : dark ? .70f : .60f;
             uniforms(s, AndroidUtilities.density, rect.centerX(), rect.centerY(), rect.width() / 2, rect.height() / 2,
                     tl, tr, br, bl, dark, clear() ? 0 : .89f, color, cover, 0, dim, alpha, 0);
             canvas.drawRect(rect, paint);
@@ -285,12 +290,15 @@ public final class PanelGlass {
     /** The effect keeps the uniforms it was made with, so one compiled shader serves every geometry change. */
     @TargetApi(33)
     public static RenderEffect liveEffect(RuntimeShader s, float density, float cx, float cy, float hx, float hy,
-                                          float tl, float tr, float br, float bl, int color) {
+                                          float tl, float tr, float br, float bl, int color, boolean search) {
         if (s == null) return null;
         try {
             final boolean dark = luminance(color) < .5f;
             // zero frost; the accepted bar face's tone curve keeps titles and typed text readable
-            uniforms(s, density, cx, cy, hx, hy, tl, tr, br, bl, dark, 0, color, 0, clear() ? 0 : 1, 0, 1, 1);
+            final boolean clear = clear();
+            // GlassSearch default tint; use the factory's existing backdrop without another blur pass.
+            uniforms(s, density, cx, cy, hx, hy, tl, tr, br, bl, dark, 0, color,
+                    !clear && search ? .74f : 0, !clear && !search ? 1 : 0, 0, 1, 1);
             return RenderEffect.createRuntimeShaderEffect(s, "image");
         } catch (RuntimeException e) {
             broken = true;

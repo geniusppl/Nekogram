@@ -81,14 +81,20 @@ public class LiquidGlassEffect {
     }
 
     /** M3: toolbar pills and the input bar take PanelGlass in place of the rest glass. */
-    private boolean nekoPanel;
+    private boolean nekoPanel, nekoSearch;
     private float[] nekoKey;
     private RuntimeShader nekoShader;
 
     public void setNekoPanel(boolean panel) {
+        setNekoPanel(panel, false);
+    }
+
+    public void setNekoPanel(boolean panel, boolean search) {
         panel &= lguiRest;
-        if (nekoPanel != panel) {
+        search &= panel;
+        if (nekoPanel != panel || nekoSearch != search) {
             nekoPanel = panel;
+            nekoSearch = search;
             nekoKey = null;
             // make the rest glass set itself up again
             width = -1;
@@ -197,7 +203,7 @@ public class LiquidGlassEffect {
                     nekoShader = org.telegram.ui.Components.liquidglass.PanelGlass.liveShader();
                 }
                 final RenderEffect live = org.telegram.ui.Components.liquidglass.PanelGlass.liveEffect(nekoShader,
-                        AndroidUtilities.density * scale, key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], foregroundColor);
+                        AndroidUtilities.density * scale, key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], foregroundColor, nekoSearch);
                 if (live != null) {
                     nekoKey = key;
                     node.setRenderEffect(effect = live);

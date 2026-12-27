@@ -5,10 +5,12 @@ import static org.telegram.ui.PremiumPreviewFragment.applyNewSpan;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
@@ -18,6 +20,7 @@ import android.os.Bundle;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.OvershootInterpolator;
@@ -68,6 +71,7 @@ import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
+import org.telegram.ui.Components.liquidglass.SearchMotion;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.FilteredSearchView;
 import org.telegram.ui.PremiumPreviewFragment;
@@ -644,6 +648,110 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
 
     public ActionBarMenuItem getSpeedItem() {
         return speedItem;
+    }
+
+    private boolean glassSearch, glassQuery, glassClosing;
+    private float glassReveal = 1f;
+    private ValueAnimator glassAnimation;
+    private final Runnable clearGlassQuery = () -> {
+        if (glassClosing) return;
+        if (glassAnimation != null) glassAnimation.cancel();
+        glassQuery = false;
+        glassReveal = 1f;
+        invalidate();
+    };
+    private final Paint glassPanelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    public int getGlassSearchTabId(int mediaType) {
+        if (mediaType < 0) return viewPagerAdapter.getItemId(0);
+        final int position = getPositionForType(mediaType);
+        return position > 0 ? viewPagerAdapter.getItemId(position) : Integer.MIN_VALUE;
+    }
+
+    public void setGlassSearchOpen(boolean enabled, boolean open, boolean animate) {
+        glassSearch = enabled;
+        removeCallbacks(clearGlassQuery);
+        if (!open && enabled && glassQuery && animate && ValueAnimator.areAnimatorsEnabled()) {
+            animateGlassPanel(false, 0);
+        } else {
+            if (glassAnimation != null) glassAnimation.cancel();
+            glassQuery = glassClosing = false;
+            glassReveal = 1f;
+            invalidate();
+        }
+    }
+
+    public void setGlassSearchQuery(boolean active, boolean melting) {
+        if (!glassSearch || glassClosing) return;
+        removeCallbacks(clearGlassQuery);
+        if (!active) {
+            // The clear button also clears before closing the search UI in the same event.
+            // Leave the panel state intact until that handler has decided whether to close.
+            if (glassQuery) post(clearGlassQuery);
+            return;
+        }
+        if (glassQuery) return;
+        glassQuery = true;
+        if (glassAnimation != null) glassAnimation.cancel();
+        glassReveal = 1f;
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            glassReveal = 0f;
+            animateGlassPanel(true, melting ? SearchMotion.MELT_MS : 0);
+        } else {
+            invalidate();
+        }
+    }
+
+    private void animateGlassPanel(boolean opening, long delay) {
+        if (glassAnimation != null) glassAnimation.cancel();
+        glassClosing = !opening;
+        final float from = glassReveal;
+        final float to = opening ? 1f : 0f;
+        glassAnimation = ValueAnimator.ofFloat(0f, 1f);
+        glassAnimation.setStartDelay(delay);
+        glassAnimation.setDuration(opening ? SearchMotion.OPEN_MS : SearchMotion.CLOSE_MS);
+        glassAnimation.setInterpolator(t -> SearchMotion.panel(t, opening));
+        glassAnimation.addUpdateListener(a -> {
+            glassReveal = AndroidUtilities.lerp(from, to, (Float) a.getAnimatedValue());
+            invalidate();
+        });
+        glassAnimation.start();
+        invalidate();
+    }
+
+    private int glassRevealEdge() {
+        // Keep the actual result layout, scroll position, row sizes and insets unchanged.
+        final int y = Math.min(pagesPaddingTop, getHeight());
+        return y + Math.round((getHeight() - y) * glassReveal);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        if (!glassSearch || !glassQuery) {
+            super.dispatchDraw(canvas);
+            return;
+        }
+        final int top = Math.max(0, pagesPaddingTop - AndroidUtilities.dp(48));
+        final int edge = glassRevealEdge();
+        final float pad = AndroidUtilities.dp(8), r = AndroidUtilities.dp(22);
+        glassPanelPaint.setStyle(Paint.Style.FILL);
+        glassPanelPaint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhite, parent.getResourceProvider()), .74f));
+        canvas.drawRoundRect(pad, top, getWidth() - pad, edge, r, r, glassPanelPaint);
+        glassPanelPaint.setStyle(Paint.Style.STROKE);
+        glassPanelPaint.setStrokeWidth(AndroidUtilities.dpf2(.85f));
+        glassPanelPaint.setColor(0x21000000);
+        canvas.drawRoundRect(pad, top, getWidth() - pad, edge, r, r, glassPanelPaint);
+        canvas.save();
+        if (glassReveal < 1f) canvas.clipRect(0, 0, getWidth(), edge);
+        super.dispatchDraw(canvas);
+        canvas.restore();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (glassSearch && glassQuery && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && glassReveal < 1f && event.getY() >= glassRevealEdge()) return false;
+        return super.dispatchTouchEvent(event);
     }
 
     public void onTextChanged(String text) {
@@ -1459,6 +1567,11 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        removeCallbacks(clearGlassQuery);
+        if (glassAnimation != null) glassAnimation.cancel();
+        glassAnimation = null;
+        glassClosing = glassQuery = false;
+        glassReveal = 1f;
         attached = false;
 
         if (observersGroup != null) {

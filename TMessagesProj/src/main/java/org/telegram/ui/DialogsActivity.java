@@ -3263,6 +3263,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         fragmentSearchField.setPadding(dp(4), dp(4), dp(4), dp(4));
         fragmentSearchField.setPivotX(0);
         fragmentSearchField.setPivotY(0);
+        if (hasGlassSearch()) {
+            final int[] types = {-1, 0, 2, 1}; // All Chats, Media, Files, Links in FiltersView.filters
+            fragmentSearchField.setGlassSearchShortcuts(
+                    new int[]{R.drawable.search_users_filled, R.drawable.search_media_filled,
+                            R.drawable.search_files_filled, R.drawable.search_links_filled},
+                    new CharSequence[]{getString(R.string.SearchAllChatsShort), FiltersView.filters[0].getTitle(),
+                            FiltersView.filters[2].getTitle(), FiltersView.filters[1].getTitle()}, i -> {
+                        if (searchIsShowed && searchTabsView != null && searchViewPager != null) {
+                            final int id = searchViewPager.getGlassSearchTabId(types[i]);
+                            if (id != Integer.MIN_VALUE) searchTabsView.clickSearchTab(id);
+                        }
+                    });
+        }
         if (initialDialogsType == DIALOGS_TYPE_DEFAULT) {
             speedItem = menu.addItem(-47, R.drawable.avd_speed);
             AndroidUtilities.removeFromParent(speedItem);
@@ -3287,6 +3300,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             if (hasFocus) {
                 fragmentSearchFieldWatcher.toggleSearch(true);
             }
+            syncGlassSearchIdle();
         });
         fragmentSearchField.editText.addTextChangedListener(fragmentSearchFieldWatcher = new SearchTextWatcher(fragmentSearchField.editText, new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
             @Override
@@ -3378,8 +3392,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
                 if (searchViewPager != null) {
+                    searchViewPager.setGlassSearchQuery(!text.isEmpty(), fragmentSearchField.isGlassSearchBudding());
                     searchViewPager.onTextChanged(text);
                 }
+                syncGlassSearchIdle();
             }
 
             @Override
@@ -5205,8 +5221,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         if (fragmentSearchField != null) {
+            final boolean glassSearch = hasGlassSearch();
             fragmentSearchField.setupBlurredBackground(iBlur3FactoryLiquidGlass.create(fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(resourceProvider))
-                    .setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP));
+                    .setNekoSurface(glassSearch ? BlurredBackgroundDrawable.NEKO_SEARCH : BlurredBackgroundDrawable.NEKO_TOP));
+            if (glassSearch) fragmentSearchField.setBlurredBackgroundVisibility(animatorSearchVisible.getFloatValue());
         }
 
         dialogStoriesCell = new DialogStoriesCell(context, this, currentAccount, isArchive() ? DialogStoriesCell.TYPE_ARCHIVE : DialogStoriesCell.TYPE_DIALOGS) {
@@ -6734,6 +6752,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         filtersView.setEnabled(visible);
 
         animatorSearchFilterTabsVisible.setValue(visible, true);
+        syncGlassSearchIdle();
     }
 
     private void addSearchFilter(FiltersView.MediaFilterData filter) {
@@ -7593,6 +7612,18 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    private boolean hasGlassSearch() {
+        return initialDialogsType == DIALOGS_TYPE_DEFAULT && !onlySelect && folderId == 0 && communityId == 0
+                && org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SEARCH) && SharedConfig.chatBlurEnabled();
+    }
+
+    private void syncGlassSearchIdle() {
+        if (fragmentSearchField == null) return;
+        fragmentSearchField.setGlassSearchIdle(searchIsShowed && searchTabsView != null
+                && !animatorSearchFilterTabsVisible.getValue() && searchViewPager != null
+                && searchViewPager.getCurrentPosition() == 0 && searchViewPager.getCurrentSearchFilters().isEmpty());
+    }
+
     private void showSearch(boolean show, boolean startFromDownloads, boolean animated) {
         showSearch(show, startFromDownloads, animated, false);
     }
@@ -7613,6 +7644,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             searchAnimator = null;
         }
         searchIsShowed = show;
+        if (searchViewPager != null) searchViewPager.setGlassSearchOpen(hasGlassSearch(), show, animated);
         glassEngine.invalidate();
         if (!show) {
             updateFilterTabs(false, animated);
@@ -7633,6 +7665,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             }
             if (searchTabsView == null && searchViewPager != null && !onlyDialogsAdapter && communityId == 0) {
                 searchTabsView = searchViewPager.createTabsView(false, ViewPagerFixed.SELECTOR_TYPE_BUBBLE_STYLE);
+                if (hasGlassSearch()) searchTabsView.setGlassSearchChips();
                 searchTabsAndFiltersLayout.addView(searchTabsView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
             } else if (searchTabsAndFiltersLayout != null && onlyDialogsAdapter && communityId == 0) {
                 AndroidUtilities.removeFromParent(searchTabsView);
@@ -7845,6 +7878,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         checkUi_searchFiltersVisibility();
+        syncGlassSearchIdle();
         updateDialogsHint();
     }
 
@@ -12968,6 +13002,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             protected void onTabPageSelected(int position) {
                 updateSpeedItem(isDownloadsTab(position));
+                if (fragmentSearchField != null && position != 0) fragmentSearchField.setGlassSearchIdle(false);
+            }
+
+            @Override
+            protected void onItemSelected(View currentPage, View oldPage, int position, int oldPosition) {
+                super.onItemSelected(currentPage, oldPage, position, oldPosition);
+                syncGlassSearchIdle();
             }
 
             @Override
