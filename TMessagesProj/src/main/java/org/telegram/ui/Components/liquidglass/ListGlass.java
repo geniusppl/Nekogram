@@ -37,6 +37,7 @@ public final class ListGlass {
                     PanelGlass.luminance(base) < .5f, alpha);
         });
         list.setNekoRowLens(new RowLens(list));
+        list.setNekoRowDividers(new RowDividers(resourcesProvider));
     }
 
     private static final class Face {

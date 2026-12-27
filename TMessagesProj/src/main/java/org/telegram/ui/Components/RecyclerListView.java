@@ -1419,10 +1419,42 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         nekoRowLens = lens;
     }
 
+    private org.telegram.ui.Components.liquidglass.RowDividers nekoRowDividers;
+
+    /** Liquid Glass lists: hairlines between the rows of a card, null for none. */
+    public void setNekoRowDividers(org.telegram.ui.Components.liquidglass.RowDividers dividers) {
+        nekoRowDividers = dividers;
+    }
+
+    /** A line only between two touching pressable rows: none around headers, captions or gaps. */
+    private void nekoDrawDivider(Canvas canvas, View child) {
+        if (nekoRowDividers == null || !isNekoRow(child)) return;
+        final int position = getChildAdapterPosition(child);
+        if (position <= 0) return;
+        final ViewHolder holder = findViewHolderForAdapterPosition(position - 1);
+        if (holder == null) return;
+        final View above = holder.itemView;
+        if (above.getParent() != this || !isNekoRow(above)
+                || Math.abs(above.getY() + above.getHeight() - child.getY()) > AndroidUtilities.dp(2)) {
+            return;
+        }
+        // fades out next to a lifted row, so no line runs along the press lens
+        final float lift = nekoRowLens == null ? 0 : Math.max(nekoRowLens.lift(child), nekoRowLens.lift(above));
+        nekoRowDividers.draw(canvas, child, Math.min(child.getAlpha(), above.getAlpha()) * Math.max(0, 1 - 2 * lift));
+    }
+
+    private boolean isNekoRow(View view) {
+        final ViewHolder holder = findContainingViewHolder(view);
+        return holder != null && holder.itemView == view && !Objects.equals(view.getTag(), TAG_NOT_SECTION)
+                && getAdapter() instanceof SelectionAdapter && ((SelectionAdapter) getAdapter()).isEnabled(holder);
+    }
+
     private boolean nekoDrawRow(Canvas canvas, View child, long drawingTime) {
         final float lift = nekoRowLens == null ? 0 : nekoRowLens.step(child);
         if (lift < .005f || Build.VERSION.SDK_INT < 26) {
-            return super.drawChild(canvas, child, drawingTime);
+            final boolean result = super.drawChild(canvas, child, drawingTime);
+            nekoDrawDivider(canvas, child);
+            return result;
         }
         canvas.save();
         nekoRowLens.clipAround(canvas, child, lift);
@@ -1432,6 +1464,7 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
         nekoRowLens.beginLens(canvas, child, lift);
         final boolean result = super.drawChild(canvas, child, drawingTime);
         canvas.restore();
+        nekoDrawDivider(canvas, child);
         return result;
     }
 

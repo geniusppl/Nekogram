@@ -23,6 +23,7 @@ public final class RowLens {
     private final Path path = new Path();
     private PressLift spring;
     private View target;
+    private float lift;
 
     public RowLens(View list) {
         this.list = list;
@@ -33,6 +34,7 @@ public final class RowLens {
         if (pressed) {
             if (child != target) {
                 target = child;
+                lift = 0;
                 spring = new PressLift(list);
             }
             spring.setPressed(true);
@@ -43,7 +45,12 @@ public final class RowLens {
 
     /** Advances the spring; call once per draw of a row. 0 for every row but a lifted one. */
     public float step(View child) {
-        return child == target ? spring.step() : 0;
+        return child == target ? (lift = spring.step()) : 0;
+    }
+
+    /** The lift from the last {@link #step}, without advancing the spring. */
+    public float lift(View child) {
+        return child == target ? lift : 0;
     }
 
     private float shape(View child, float lift) {
