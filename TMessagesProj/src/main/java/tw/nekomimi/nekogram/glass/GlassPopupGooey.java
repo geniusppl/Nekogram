@@ -250,7 +250,8 @@ public final class GlassPopupGooey {
             broken = true;
             FileLog.e(e);
             try {
-                running.remove(window);
+                final GlassPopupGooey failed = running.remove(window);
+                if (failed != null) failed.finish(true);
             } catch (Throwable ignore) {
             }
             return false;
@@ -378,6 +379,13 @@ public final class GlassPopupGooey {
     private float bodyCx, bodyCy, bodyHx, bodyHy;
     private float blobCx, blobCy, blobHx, blobHy, blobR, blobK, neckW, fadeAmount;
     private boolean hasBlob;
+    private final GlassMenuMotion grow;
+    private final View growIcon;
+    private final float growIconAlpha;
+    private final GlassMenuMotion.SoftFocus growIconFocus;
+    private final RectF growRect = new RectF(), growClip = new RectF();
+    private float layoutX, layoutY;
+    private boolean growStarted;
 
     private GlassPopupGooey(PopupWindow window, View anchor, View root, GlassPopup.Background panel,
                             ActionBarPopupWindow.ActionBarPopupWindowLayout layout, Bitmap blur, float blurScale) {
@@ -388,7 +396,20 @@ public final class GlassPopupGooey {
         this.layout = layout;
         this.blurShader = new BitmapShader(blur, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         this.blurScale = blurScale;
+        final ActionBarPopupWindow popup = window instanceof ActionBarPopupWindow ? (ActionBarPopupWindow) window : null;
+        grow = popup != null && popup.nekoGlassMenu ? new GlassMenuMotion() : null;
+        growIcon = grow != null ? popup.nekoGlassMenuIcon : null;
+        growIconAlpha = growIcon != null ? growIcon.getAlpha() : 1f;
+        growIconFocus = growIcon != null ? new GlassMenuMotion.SoftFocus() : null;
     }
+
+    private final View.OnAttachStateChangeListener growDetach = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void onViewDetachedFromWindow(View v) {
+            if (running.get(window) == GlassPopupGooey.this) running.remove(window);
+            finish(true);
+        }
+    };
 
     private final Choreographer.FrameCallback frame = nanos -> {
         try {
@@ -426,7 +447,11 @@ public final class GlassPopupGooey {
     private void begin() {
         panel.gooeyHidden = true;
         layout.invalidate();
-        applyItems(0f, 1f);
+        if (grow == null) applyItems(0f, 1f);
+        else {
+            layout.setNekoMenuFrame(null, 0f, 0f, 1f, 0f, 0f);
+            layout.addOnAttachStateChangeListener(growDetach);
+        }
         showOverlay(true);
         schedule();
     }
@@ -483,7 +508,7 @@ public final class GlassPopupGooey {
             }
             return;
         }
-        if (!closing && recCount == 0 && dimmed()) {
+        if (!closing && (grow != null ? !growStarted : recCount == 0) && dimmed()) {
             // a dimmed popup (dimBehind) would dim the glass under it: keep the old pop-in
             running.remove(window);
             finish(true);
@@ -491,7 +516,9 @@ public final class GlassPopupGooey {
             return;
         }
         boolean more;
-        if (closing) {
+        if (grow != null) {
+            more = advanceGrow(dt);
+        } else if (closing) {
             more = advanceClose(dt * QUICK_CLOSE);
         } else {
             more = advanceOpen(dt * QUICK_OPEN);
@@ -520,17 +547,73 @@ public final class GlassPopupGooey {
         layout.getLocationOnScreen(loc);
         final android.graphics.Rect b = panel.getBounds();
         final android.graphics.Rect p = panel.padding;
-        if (b.width() > p.left + p.right + 1 && b.height() > p.top + p.bottom + 1) {
+        if (grow == null && b.width() > p.left + p.right + 1 && b.height() > p.top + p.bottom + 1) {
             c.set(b.left + p.left, b.top + p.top, b.right - p.right, b.bottom - p.bottom);
         } else {
             c.set(p.left, p.top, layout.getWidth() - p.right, layout.getHeight() - p.bottom);
         }
-        c.offset(loc[0] - rootLoc[0], loc[1] - rootLoc[1]);
+        layoutX = loc[0] - rootLoc[0];
+        layoutY = loc[1] - rootLoc[1];
+        c.offset(layoutX, layoutY);
         return true;
     }
 
     private boolean live() {
         return c.width() > 1 && c.height() > 1;
+    }
+
+    private boolean advanceGrow(float dt) {
+        if (!live()) return true;
+        growStarted = true;
+        final float scale = android.animation.ValueAnimator.getDurationScale();
+        final boolean moving = scale > 0f && grow.step(!closing, Math.min(dt / scale, 1f / 30f));
+        if (!moving) {
+            if (closing) {
+                finishClose();
+            } else {
+                grow.reset(true);
+                clearGrowContent(false);
+                if (growIcon != null) {
+                    growIcon.setAlpha(0f);
+                    growIconFocus.set(growIcon, 0f);
+                }
+                panel.gooeyHidden = false;
+                layout.invalidate();
+                showOverlay(false);
+            }
+            return false;
+        }
+        applyGrowFrame();
+        return true;
+    }
+
+    private void applyGrowFrame() {
+        final float panelRadius = AndroidUtilities.dp(GlassPopup.RADIUS_DP);
+        grow.shape(a, c, panelRadius, growRect);
+        blobCx = growRect.centerX();
+        blobCy = growRect.centerY();
+        blobHx = growRect.width() / 2f;
+        blobHy = growRect.height() / 2f;
+        blobR = grow.radius;
+        hasBlob = true;
+        growClip.set(growRect);
+        growClip.offset(-layoutX, -layoutY);
+        layout.setNekoMenuFrame(growClip, blobR, grow.listAlpha, grow.listZoom(),
+                (grow.alongY ? c.centerX() : grow.forward ? c.left : c.right) - layoutX,
+                (grow.alongY ? grow.forward ? c.top : c.bottom : c.centerY()) - layoutY);
+        if (growIcon != null) {
+            final float alpha = grow.iconAlpha();
+            growIcon.setAlpha(growIconAlpha * alpha);
+            growIconFocus.set(growIcon, alpha > 0f ? 3f * (1f - alpha) : 0f);
+        }
+    }
+
+    private void clearGrowContent(boolean restoreIcon) {
+        layout.setNekoMenuFrame(null, 0f, 1f, 1f, 0f, 0f);
+        if (restoreIcon && growIcon != null) {
+            growIcon.setAlpha(growIconAlpha);
+            growIconFocus.set(growIcon, 0f);
+        }
     }
 
     // ---- glass-popup.tsx `advance` (the stretch branch) ----
@@ -605,6 +688,21 @@ public final class GlassPopupGooey {
 
     private boolean beginClose(Runnable dismissNow) {
         if (closing) {
+            return true;
+        }
+        if (grow != null) {
+            if (!growStarted || !measure() || !live()) {
+                running.remove(window);
+                finish(true);
+                return false;
+            }
+            this.dismissNow = dismissNow;
+            closing = true;
+            panel.gooeyHidden = true;
+            lastFrame = 0;
+            applyGrowFrame();
+            showOverlay(true);
+            schedule();
             return true;
         }
         if (recCount < 2 || open.x <= 0.004f) {
@@ -684,9 +782,14 @@ public final class GlassPopupGooey {
             scheduled = false;
         }
         showOverlay(false);
+        if (grow != null) {
+            layout.removeOnAttachStateChangeListener(growDetach);
+            clearGrowContent(true);
+            panel.gooeyHidden = false;
+        }
         if (restore) {
             panel.gooeyHidden = false;
-            applyItems(99f, 1f);
+            if (grow == null) applyItems(99f, 1f);
             layout.invalidate();
         }
     }
@@ -777,13 +880,6 @@ public final class GlassPopupGooey {
             fail();
             return;
         }
-        if (shader == null) {
-            shader = createShader();
-            if (shader == null) {
-                fail();
-                return;
-            }
-        }
         try {
             final float pad = PAD * density;
             area.set(Math.min(Math.min(a.left, c.left), blobCx - blobHx) - pad,
@@ -800,6 +896,13 @@ public final class GlassPopupGooey {
             // M3 menus flow in the same material they rest in, so nothing changes when the popup takes over
             if (panel.snapshot != null && PanelGlass.on(LguiDebug.KEY_M3_MENU) && drawM3(canvas)) {
                 return;
+            }
+            if (shader == null) {
+                shader = grow != null ? LguiRestGlass.create() : createShader();
+                if (shader == null) {
+                    fail();
+                    return;
+                }
             }
             // at most 1 px per dp
             final float s = Math.min(1f, 1f / density);
@@ -830,11 +933,11 @@ public final class GlassPopupGooey {
             LguiRestGlass.setInputs(shader, blurShader, null, false);
             final float unit = Math.max(1e-3f, m.unitPx);
             final float cover = clamp(bridge.x);
-            if (cover > 0.002f) {
+            if (grow == null && cover > 0.002f) {
                 f(shader, "uTrig", (bodyCx - blobCx) * s / unit, (bodyCy - blobCy) * s / unit, Math.max(bodyHx, 0.5f) * s / unit, Math.max(bodyHy, 0.5f) * s / unit);
                 f(shader, "uTrigLook", Math.min(bodyHx, bodyHy) * s / unit, blobK * s / unit, cover);
                 f(shader, "uTrigNeck", neckW * s / unit, fadeAmount, SMALL_EDGE_REACH);
-            } else {
+            } else if (grow == null) {
                 // the control's glass has gone: the surface alone
                 f(shader, "uTrig", 0f, 0f, 1f, 1f);
                 f(shader, "uTrigLook", 0f, 0f, 0f);
@@ -866,6 +969,11 @@ public final class GlassPopupGooey {
     /** The same blob in the M3 material, at full resolution over the picture the popup rests on. */
     private boolean drawM3(Canvas canvas) {
         final float cover = clamp(bridge.x);
+        if (grow != null) {
+            return m3Glass.draw(canvas, area, blobCx, blobCy, blobHx, blobHy, blobR,
+                    blobCx, blobCy, blobHx, blobHy, 0f, 0f, 0f, 0f, 0f,
+                    panel.snapshot, rootLoc[0], rootLoc[1], panel.color | 0xFF000000, grow.frost());
+        }
         return m3Glass.draw(canvas, area, blobCx, blobCy, Math.max(blobHx, 0.5f), Math.max(blobHy, 0.5f), blobR,
                 bodyCx, bodyCy, Math.max(bodyHx, 0.5f), Math.max(bodyHy, 0.5f),
                 cover > 0.002f ? blobK : 0f, cover, neckW, fadeAmount, SMALL_EDGE_REACH,

@@ -204,13 +204,21 @@ public final class PanelGlass {
                             float trigCx, float trigCy, float trigHx, float trigHy,
                             float softness, float trigCover, float neck, float fade, float reach,
                             Snapshot snapshot, float originX, float originY, int color) {
+            return draw(canvas, area, cx, cy, hx, hy, radius, trigCx, trigCy, trigHx, trigHy,
+                    softness, trigCover, neck, fade, reach, snapshot, originX, originY, color, 1f);
+        }
+
+        public boolean draw(Canvas canvas, RectF area, float cx, float cy, float hx, float hy, float radius,
+                            float trigCx, float trigCy, float trigHx, float trigHy,
+                            float softness, float trigCover, float neck, float fade, float reach,
+                            Snapshot snapshot, float originX, float originY, int color, float frostProgress) {
             if (broken || gooeyBroken || Build.VERSION.SDK_INT < 33 || snapshot == null || !canvas.isHardwareAccelerated()) {
                 return false;
             }
             try {
                 snapshot.origin(originX, originY);
                 drawImpl(canvas, area, cx, cy, hx, hy, radius, trigCx, trigCy, trigHx, trigHy,
-                        softness, trigCover, neck, fade, reach, snapshot, color);
+                        softness, trigCover, neck, fade, reach, snapshot, color, frostProgress);
                 return true;
             } catch (RuntimeException e) {
                 gooeyBroken = true;
@@ -223,7 +231,7 @@ public final class PanelGlass {
         private void drawImpl(Canvas canvas, RectF area, float cx, float cy, float hx, float hy, float radius,
                               float trigCx, float trigCy, float trigHx, float trigHy,
                               float softness, float trigCover, float neck, float fade, float reach,
-                              Snapshot snapshot, int color) {
+                              Snapshot snapshot, int color, float frostProgress) {
             if (shader == null) {
                 shader = new RuntimeShader(PanelShaders.GOOEY);
                 paint.setShader((RuntimeShader) shader);
@@ -235,7 +243,7 @@ public final class PanelGlass {
             s.setInputShader("mip", snapshot.frost);
             // the same numbers Painter rests with
             final float cover = clear() ? 0 : dark ? .70f : .60f;
-            uniforms(s, d, cx, cy, hx, hy, radius, radius, radius, radius, dark, clear() ? 0 : .89f, color, cover, 0, 0, 1, 0);
+            uniforms(s, d, cx, cy, hx, hy, radius, radius, radius, radius, dark, clear() ? 0 : .89f * frostProgress, color, cover, 0, 0, 1, 0);
             s.setFloatUniform("trig", (trigCx - cx) / d, (trigCy - cy) / d, trigHx / d, trigHy / d);
             s.setFloatUniform("trigLook", Math.min(trigHx, trigHy) / d, softness / d, trigCover);
             s.setFloatUniform("trigNeck", neck / d, fade, reach);

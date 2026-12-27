@@ -58,6 +58,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import tw.nekomimi.nekogram.glass.GlassMenuMotion;
 
 public class ActionBarPopupWindow extends PopupWindow {
 
@@ -455,9 +456,38 @@ public class ActionBarPopupWindow extends PopupWindow {
         }
 
         Path path;
+        private Path nekoMenuClip;
+        private float nekoMenuZoom, nekoMenuPivotX, nekoMenuPivotY, nekoMenuAlpha = 1f;
+        private GlassMenuMotion.SoftFocus nekoMenuFocus;
+
+        public void setNekoMenuFrame(RectF clip, float radius, float alpha, float zoom, float pivotX, float pivotY) {
+            if (nekoMenuClip == null) {
+                nekoMenuClip = new Path();
+                nekoMenuFocus = new GlassMenuMotion.SoftFocus();
+            }
+            nekoMenuClip.rewind();
+            if (clip != null) nekoMenuClip.addRoundRect(clip, radius, radius, Path.Direction.CW);
+            nekoMenuAlpha = alpha;
+            nekoMenuZoom = zoom;
+            nekoMenuPivotX = pivotX;
+            nekoMenuPivotY = pivotY;
+            nekoMenuFocus.set(linearLayout, clip != null && alpha > 0f ? 8f * (1f - alpha) : 0f);
+            invalidate();
+        }
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            if (nekoMenuClip != null && (nekoMenuAlpha < 1f || !nekoMenuClip.isEmpty())) {
+                if (nekoMenuAlpha > .004f && !nekoMenuClip.isEmpty()) {
+                    final int save = canvas.save();
+                    canvas.clipPath(nekoMenuClip);
+                    if (nekoMenuAlpha < 1f) canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), Math.round(nekoMenuAlpha * 255f));
+                    canvas.scale(nekoMenuZoom, nekoMenuZoom, nekoMenuPivotX, nekoMenuPivotY);
+                    super.dispatchDraw(canvas);
+                    canvas.restoreToCount(save);
+                }
+                return;
+            }
             if (swipeBackGravityRight) {
                 setTranslationX(getMeasuredWidth() * (1f - backScaleX));
                 if (topView != null) {
@@ -904,7 +934,8 @@ public class ActionBarPopupWindow extends PopupWindow {
         try {
             super.showAsDropDown(anchor, xoff, yoff);
             registerListener(anchor);
-            tw.nekomimi.nekogram.glass.GlassPopup.onShow(this, anchor);
+            tw.nekomimi.nekogram.glass.GlassPopup.onShow(this,
+                    nekoGlassMenu && nekoGlassAnchor != null ? nekoGlassAnchor : anchor);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -985,10 +1016,12 @@ public class ActionBarPopupWindow extends PopupWindow {
 
     /** Liquid Glass UI: the view the menu swells out of when shown with showAtLocation (null = none). */
     public View nekoGlassAnchor;
+    public boolean nekoGlassMenu;
+    public View nekoGlassMenuIcon;
 
     public void startAnimation() {
         if (tw.nekomimi.nekogram.glass.GlassPopupGooey.isRunning(this)) {
-            // GlassSelect's opening plays the glass and the options itself
+            // GlassMenu or GlassSelect drives both glass and content.
             return;
         }
         if (animationEnabled) {
@@ -1107,7 +1140,7 @@ public class ActionBarPopupWindow extends PopupWindow {
                     isClosingAnimated = false;
                     dismiss(false);
                 })) {
-            // Liquid Glass UI: the opening played backwards, then gone
+            // Liquid Glass UI finishes returning to the trigger, then dismisses.
             isClosingAnimated = true;
             return;
         }

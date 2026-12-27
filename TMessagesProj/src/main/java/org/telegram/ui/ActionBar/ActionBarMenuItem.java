@@ -95,6 +95,7 @@ import java.util.HashMap;
 
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
+import tw.nekomimi.nekogram.glass.GlassMenuMotion;
 
 public class ActionBarMenuItem extends FrameLayout {
 
@@ -1016,6 +1017,16 @@ public class ActionBarMenuItem extends FrameLayout {
         }
 
         popupWindow = new ActionBarPopupWindow(container, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT);
+        final View trigger = fromView == null ? this : fromView;
+        if (topView == null && dimMenu == 0 && animationEnabled && trigger.isHardwareAccelerated()
+                && trigger.getWidth() > 1 && trigger.getHeight() > 1
+                && GlassMenuMotion.enabled()
+                && popupLayout.getBackgroundDrawable() instanceof tw.nekomimi.nekogram.glass.GlassPopup.Background) {
+            popupWindow.nekoGlassAnchor = trigger;
+            popupWindow.nekoGlassMenu = true;
+            popupWindow.nekoGlassMenuIcon = trigger instanceof ActionBarMenuItem
+                    ? ((ActionBarMenuItem) trigger).getIconView() : trigger;
+        }
         if (animationEnabled) {
             popupWindow.setAnimationStyle(0);
         } else {
@@ -1033,7 +1044,7 @@ public class ActionBarMenuItem extends FrameLayout {
         popupWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED);
         container.setFocusableInTouchMode(true);
         container.setOnKeyListener((v, keyCode, event) -> {
-            if (keyCode == KeyEvent.KEYCODE_MENU && event.getRepeatCount() == 0 && event.getAction() == KeyEvent.ACTION_UP && popupWindow != null && popupWindow.isShowing()) {
+            if ((keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_ESCAPE && popupWindow != null && popupWindow.nekoGlassMenu) && event.getRepeatCount() == 0 && event.getAction() == KeyEvent.ACTION_UP && popupWindow != null && popupWindow.isShowing()) {
                 popupWindow.dismiss();
                 return true;
             }
@@ -2100,6 +2111,15 @@ public class ActionBarMenuItem extends FrameLayout {
         View fromView = showSubMenuFrom == null ? this : showSubMenuFrom;
         if (parentMenu != null) {
             View parent = parentMenu.parentActionBar;
+            if (popupWindow.nekoGlassMenu && (subMenuOpenSide == 0 || !forceSmoothKeyboard)) {
+                // Position relative to the actual trigger, not the entire bar. PopupWindow still handles screen clipping.
+                final int x = (subMenuOpenSide == 0 ? fromView.getWidth() - popupWindow.getContentView().getMeasuredWidth() : -dp(8))
+                        + xOffset + (subMenuOpenSide == 0 ? popupLayout.getPaddingRight() : 0);
+                final int y = dp(GlassMenuMotion.GAP_DP) - popupLayout.getPaddingTop() + yOffset;
+                if (show) popupWindow.showAsDropDown(fromView, x, y);
+                if (update) popupWindow.update(fromView, x, y, -1, -1);
+                return;
+            }
             if (subMenuOpenSide == 0) {
                 if (show) {
                     popupWindow.showAsDropDown(parent, fromView.getLeft() + parentMenu.getLeft() + fromView.getMeasuredWidth() - popupWindow.getContentView().getMeasuredWidth() + (int) getTranslationX() + xOffset, offsetY);

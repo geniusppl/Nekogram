@@ -257,16 +257,26 @@ public final class GlassPopup {
                 final View root = anchor.getRootView();
                 if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
                     final float downscale = 8f;
-                    final Bitmap bitmap = AndroidUtilities.makeBlurBitmap(root, downscale, 14);
+                    final ActionBarPopupWindow popup = window instanceof ActionBarPopupWindow ? (ActionBarPopupWindow) window : null;
+                    final View icon = popup != null && popup.nekoGlassMenu ? popup.nekoGlassMenuIcon : null;
+                    final float originalAlpha = icon != null ? icon.getAlpha() : 1f;
+                    final Bitmap bitmap;
+                    final PanelGlass.Snapshot snapshot;
+                    try {
+                        if (icon != null) icon.setAlpha(0f); // don't bake dots into the moving lens
+                        bitmap = AndroidUtilities.makeBlurBitmap(root, downscale, 14);
+                        snapshot = PanelGlass.on(LguiDebug.KEY_M3_MENU) ? PanelGlass.capture(root) : null;
+                    } finally {
+                        if (icon != null) icon.setAlpha(originalAlpha);
+                    }
                     final int[] rootLoc = new int[2];
                     root.getLocationOnScreen(rootLoc);
                     final float scale = root.getWidth() / (float) Math.max(1, bitmap.getWidth());
-                    final PanelGlass.Snapshot snapshot = PanelGlass.on(LguiDebug.KEY_M3_MENU) ? PanelGlass.capture(root) : null;
                     for (Background bg : backgrounds) {
                         bg.snapshot = snapshot;
                         bg.setBlur(bitmap, scale, rootLoc[0], rootLoc[1]);
                     }
-                    // Liquid Glass UI: GlassSelect's opening (swells out of the anchor, neck snaps, options stagger in)
+                    // A marked action menu grows as one body. Pickers keep the original stretch.
                     if (GlassPopupGooey.start(window, anchor, backgrounds, bitmap, scale)) {
                         return;
                     }

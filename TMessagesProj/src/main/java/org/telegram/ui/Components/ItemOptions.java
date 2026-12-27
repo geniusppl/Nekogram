@@ -68,6 +68,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
@@ -96,6 +97,7 @@ import org.telegram.ui.Stories.recorder.HintView2;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashSet;
+import tw.nekomimi.nekogram.glass.GlassMenuMotion;
 
 public class ItemOptions {
 
@@ -163,6 +165,14 @@ public class ItemOptions {
     private float translateX, translateY;
     private int dimAlpha;
     private boolean drawScrim = true;
+    private ActionBarMenuItem glassMenuButton;
+    private boolean glassMenuScrimHidden;
+
+    /** Actions from a top-bar button, rather than a select list or a lifted long-press scrim. */
+    public ItemOptions setGlassMenuButton(ActionBarMenuItem button) {
+        glassMenuButton = button;
+        return this;
+    }
 
     private boolean blur;
     private boolean blurForMenu;
@@ -1553,7 +1563,13 @@ public class ItemOptions {
             return this;
         }
 
-        if ((blur || blurForMenu) && scrimBlur3SourceBitmap == null) {
+        final boolean growMenu = glassMenuButton != null && glassMenuButton == scrimView
+                && glassMenuButton.isHardwareAccelerated() && glassMenuButton.getWidth() > 1 && glassMenuButton.getHeight() > 1
+                && layout == lastLayout && !allowMoveScrim && !blur && !dontFocus
+                && lastLayout.getBackgroundDrawable() instanceof tw.nekomimi.nekogram.glass.GlassPopup.Background
+                && GlassMenuMotion.enabled();
+        glassMenuScrimHidden = growMenu; // the moving outline owns the trigger instead of the scrim copy
+        if (!growMenu && (blur || blurForMenu) && scrimBlur3SourceBitmap == null) {
             scrimBlur3SourceBitmap = new GlassSourceBitmap();
         }
 
@@ -1683,7 +1699,20 @@ public class ItemOptions {
         actionBarPopupWindow.setOutsideTouchable(true);
         actionBarPopupWindow.setFocusable(!dontFocus);
         actionBarPopupWindow.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        actionBarPopupWindow.setAnimationStyle(R.style.PopupContextAnimation);
+        actionBarPopupWindow.setAnimationStyle(growMenu ? 0 : R.style.PopupContextAnimation);
+        if (growMenu) {
+            actionBarPopupWindow.nekoGlassMenu = true;
+            actionBarPopupWindow.nekoGlassMenuIcon = glassMenuButton.getIconView();
+            lastLayout.setOnKeyListener((v, keyCode, event) -> {
+                if (keyCode == KeyEvent.KEYCODE_ESCAPE && event.getAction() == KeyEvent.ACTION_UP
+                        && actionBarPopupWindow != null) {
+                    actionBarPopupWindow.dismiss();
+                    return true;
+                }
+                return false;
+            });
+            lastLayout.setFocusableInTouchMode(true);
+        }
         if (menuFollowsMovingScrim && allowMoveScrim) {
             // [NEWS-ADS] One motion with the card: no window animation and no unfolding of the menu (it bounced while the
             // card glided); followMovingScrim fades it in. Its close stays animated (re-enabled once shown).
@@ -1759,6 +1788,10 @@ public class ItemOptions {
         } else {
             Y = (container.getHeight() - layout.getMeasuredHeight()) / 2; // at the center
         }
+        if (growMenu) {
+            final int gap = dp(GlassMenuMotion.GAP_DP);
+            Y += above ? layoutPadding.bottom - gap : gap - layoutPadding.top;
+        }
         if (swipeback && above && !overridenSwipebackGravity && lastLayout != null) {
             lastLayout.swipeBackGravityBottom = true;
         }
@@ -1833,7 +1866,7 @@ public class ItemOptions {
             }
         }
 
-        if (blurForMenu && scrimBlur3SourceBitmap != null) {
+        if (!growMenu && blurForMenu && scrimBlur3SourceBitmap != null) {
             setGapBackgroundColor(Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f));
             bindGapBackgroundColor(ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f));
             final BlurredBackgroundColorProvider glassColors = menuGlassColors != null ? menuGlassColors : BlurredBackgroundProviderImpl.scrimMenuBackground(resourcesProvider);
@@ -1881,6 +1914,7 @@ public class ItemOptions {
             (int) (offsetX = (X + this.translateX)),
             (int) (offsetY = (Y + this.translateY))
         );
+        if (growMenu) lastLayout.requestFocus();
         // [NEWS-ADS] Hidden from its first frame until the card settles.
         followMovingScrim(dimAnimator != null ? (float) dimAnimator.getAnimatedValue() : 1f, null);
         if (menuFollowsMovingScrim && allowMoveScrim) {
@@ -1907,7 +1941,7 @@ public class ItemOptions {
     private BlurredBackgroundDrawable menuGlassBg;
 
     public void setTranslationY(float ty) {
-        if (actionBarPopupWindow != null) {
+        if (actionBarPopupWindow != null && !actionBarPopupWindow.nekoGlassMenu) {
             actionBarPopupWindow.update((int) offsetX, (int) (offsetY + ty), -1, -1);
             if (menuGlassBg != null) {
                 menuGlassBg.setSourceOffset(offsetX, offsetY + ty);
@@ -2680,7 +2714,7 @@ public class ItemOptions {
                 canvas.drawColor(Theme.multAlpha(dim, dimProgress));
             }
 
-            if (!drawScrim) {
+            if (!drawScrim || glassMenuScrimHidden) {
             } else if (cachedBitmap != null && scrimView.getParent() instanceof View) {
                 canvas.save();
                 if (clipTop < 1) {
