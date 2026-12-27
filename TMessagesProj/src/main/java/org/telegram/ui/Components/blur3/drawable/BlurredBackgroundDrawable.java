@@ -361,6 +361,27 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
     /* Rim */
 
     private final GlassRimRenderer rimRenderer = new GlassRimRenderer();
+
+    // ---- Nekogram M3: which surface this glass is, for its material and debug switch ----
+    public static final int NEKO_OTHER = 0, NEKO_TOP = 1, NEKO_INPUT = 2, NEKO_MENU = 3, NEKO_SHEET = 4;
+    private int nekoSurface;
+    /** The M3 material drew its own rim in this draw. */
+    private boolean nekoOwnRim;
+    private org.telegram.ui.Components.liquidglass.PanelGlass.Painter nekoPainter;
+    private final RectF nekoRect = new RectF();
+
+    public BlurredBackgroundDrawable setNekoSurface(int surface) {
+        nekoSurface = surface;
+        return this;
+    }
+
+    private boolean nekoOn() {
+        final String key = nekoSurface == NEKO_TOP ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_TOP
+                : nekoSurface == NEKO_INPUT ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT
+                : nekoSurface == NEKO_MENU ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_MENU
+                : nekoSurface == NEKO_SHEET ? tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SHEET : null;
+        return key != null && org.telegram.ui.Components.liquidglass.PanelGlass.on(key);
+    }
     @Nullable private GlassRim rim;
     @Nullable private GlassRim rimFromColors;
     private float lightAngle = GlassRim.LIGHT_TOP;
@@ -962,8 +983,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             drawn = softwareSource(getUnwrappedSource());
             impl = directImpl(drawn);
         }
+        nekoOwnRim = false;
         impl.draw(canvas, drawn);
-        drawRim(canvas, getAlpha() / 255f);
+        if (!nekoOwnRim) {
+            drawRim(canvas, getAlpha() / 255f);
+        }
     }
 
     private static GlassSource softwareSource(GlassSource source) {
@@ -1216,6 +1240,18 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                 shaderMatrix.set(source.getMatrix());
                 shaderMatrix.postTranslate(-getSourceOffsetX(), -getSourceOffsetY());
                 bitmapShader.setLocalMatrix(shaderMatrix);
+                if (nekoSurface != NEKO_OTHER && !boundProps.hasArrow() && nekoOn()) {
+                    if (nekoPainter == null) {
+                        nekoPainter = new org.telegram.ui.Components.liquidglass.PanelGlass.Painter();
+                    }
+                    nekoRect.set(boundProps.boundsWithPadding);
+                    final float[] r = boundProps.radii;
+                    if (nekoPainter.draw(canvas, nekoRect, r[0], r[2], r[4], r[6], bitmapShader, bitmapShader,
+                            BlurredBackgroundDrawable.this.backgroundColor | 0xFF000000, 0, alpha / 255f)) {
+                        nekoOwnRim = true;
+                        return;
+                    }
+                }
                 bitmapPaint.setAlpha(alpha);
                 boundProps.draw(canvas, bitmapPaint);
             }
@@ -1835,6 +1871,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
                     liquidGlassEffect.clearArrow();
                 }
                 liquidGlassEffect.setLguiFloating(lguiFloating);
+                liquidGlassEffect.setNekoPanel(!boundProps.hasArrow() && nekoOn());
                 liquidGlassEffect.update(
                     body.width(), body.height(),
                     body.left - b.left, body.top - b.top,
@@ -2086,6 +2123,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         }
 
         private void drawImpl(Canvas canvas, GlassSource source) {
+            nekoOwnRim = liquidGlassEffect != null && Build.VERSION.SDK_INT >= 33 && liquidGlassEffect.isNekoPanel();
             if (debugFlat()) {
                 debugFlatPath.rewind();
                 if (boundProps.hasArrow()) {

@@ -101,6 +101,13 @@ public class BlurredBackgroundDrawableViewFactory {
         isLiquidGlassEffectAllowed = liquidGlassEffectAllowed;
     }
 
+    private int nekoSurface;
+
+    /** Nekogram M3: every drawable this factory makes is that surface. */
+    public void setNekoSurface(int surface) {
+        nekoSurface = surface;
+    }
+
     public BlurredBackgroundDrawable create() {
         return create(null);
     }
@@ -163,6 +170,7 @@ public class BlurredBackgroundDrawableViewFactory {
             drawable.setLiquidGlassEffectAllowed();
         }
 
+        drawable.setNekoSurface(nekoSurface);
         drawable.setColorProvider(provider);
         drawable.setOutset(outsetX, outsetY);
 

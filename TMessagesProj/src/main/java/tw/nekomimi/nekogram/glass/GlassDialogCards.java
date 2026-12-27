@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.RecyclerListView;
+import org.telegram.ui.Components.liquidglass.PanelGlass;
 
 import tw.nekomimi.nekogram.NekoConfig;
 
@@ -265,14 +266,18 @@ public final class GlassDialogCards {
             canvas.restore();
         }
 
+        // M3: a clearer fill over the list backdrop + the baked rim / spectrum face; nothing is sampled
+        final boolean m3 = PanelGlass.on(LguiDebug.KEY_M3_CARDS);
         fillPaint.setShader(null);
-        fillPaint.setColor(Theme.multAlpha(dark ? LGUI_DARK_COLOR : 0xFFFFFFFF, NekoGlass.fillAlpha(dark ? LGUI_DARK_TINT : LGUI_TINT) * a));
+        fillPaint.setColor(Theme.multAlpha(dark ? LGUI_DARK_COLOR : 0xFFFFFFFF, NekoGlass.fillAlpha(m3 ? (dark ? 0.46f : 0.66f) : dark ? LGUI_DARK_TINT : LGUI_TINT) * a));
         canvas.drawRoundRect(rect, radius, radius, fillPaint);
         if (tint != 0) {
             fillPaint.setColor(Theme.multAlpha(tint, a));
             canvas.drawRoundRect(rect, radius, radius, fillPaint);
         }
-        if (dark) {
+        if (m3) {
+            PanelGlass.drawCardFace(canvas, rect, radius, dark, a);
+        } else if (dark) {
             // the outline on the very edge, the white line just inside it
             final float ow = Math.max(0.5f, dpf2(LGUI_DARK_OUTLINE_WIDTH));
             linePaint.setStrokeWidth(ow);
@@ -332,6 +337,11 @@ public final class GlassDialogCards {
                 final float x = child.getX() + cell.getTranslationX();
                 final float y = child.getY();
                 tmp.set(x, y + top, x + child.getWidth(), y + child.getHeight());
+                if (cell.isPressed() && PanelGlass.on(LguiDebug.KEY_M3_CARDS)) {
+                    // press = lift: the card grows a little over its own gap and casts a second shadow
+                    tmp.inset(-dpf2(3f), -dpf2(1.5f));
+                    drawCachedShadow(c, tmp, r, child.getAlpha());
+                }
                 drawCard(c, tmp, r, child.getAlpha(), cell.isGlassChecked() ? Theme.multAlpha(accent, 0.14f) : 0);
             }
         }

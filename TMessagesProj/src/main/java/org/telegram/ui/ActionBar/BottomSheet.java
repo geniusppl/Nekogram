@@ -227,6 +227,13 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     protected boolean allowNestedScroll = true;
 
     protected Drawable shadowDrawable;
+    /** Nekogram M3: one picture of the screen per show, for the glass sheet body. */
+    protected org.telegram.ui.Components.liquidglass.PanelGlass.Snapshot nekoSnapshot;
+
+    protected Drawable nekoGlassSheet(Drawable original) {
+        return new org.telegram.ui.Components.liquidglass.PanelGlass.Panel(original,
+                tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SHEET, true, 12, () -> containerView, () -> nekoSnapshot);
+    }
 
     /**
      * NinePatchDrawable does not report the color filter it was given (getColorFilter() returns null), which made the
@@ -1362,7 +1369,7 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
         touchSlop = vc.getScaledTouchSlop();
 
         Rect padding = new Rect();
-        shadowDrawable = new FilterTrackingDrawable(context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate());
+        shadowDrawable = new FilterTrackingDrawable(nekoGlassSheet(context.getResources().getDrawable(R.drawable.sheet_shadow_round).mutate()));
         shadowDrawable.setColorFilter(themedBackgroundFilter = new PorterDuffColorFilter(internalBackgroundColor = getThemedColor(Theme.key_dialogBackground), PorterDuff.Mode.MULTIPLY));
         shadowDrawable.getPadding(padding);
         backgroundPaddingLeft = padding.left;
@@ -1772,6 +1779,8 @@ public class BottomSheet extends Dialog implements BaseFragment.AttachedSheet {
     @Override
     public void show() {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
+        nekoSnapshot = org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_SHEET)
+                ? org.telegram.ui.Components.liquidglass.PanelGlass.captureScreen() : null;
         if (attachedFragment != null) {
             onCreateInternal();
         } else {

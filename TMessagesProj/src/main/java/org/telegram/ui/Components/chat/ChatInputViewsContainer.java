@@ -88,7 +88,7 @@ public class ChatInputViewsContainer extends FrameLayout implements Theme.Colora
     public BlurredBackgroundDrawable blurredBackgroundDrawable;
     private BlurredBackgroundDrawable underKeyboardBackgroundDrawable;
     public void setInputIslandBubbleDrawable(BlurredBackgroundDrawable drawable) {
-        blurredBackgroundDrawable = drawable;
+        blurredBackgroundDrawable = drawable.setNekoSurface(BlurredBackgroundDrawable.NEKO_INPUT);
         blurredBackgroundDrawable.setPadding(dp(7));
         blurredBackgroundDrawable.setRadius(dp(INPUT_BUBBLE_RADIUS));
     }

@@ -32,6 +32,7 @@ import androidx.dynamicanimation.animation.SpringForce;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
+import org.telegram.ui.Components.liquidglass.PanelGlass;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.Theme;
 
@@ -89,6 +90,9 @@ public final class GlassPopup {
         private final NekoGlass.LguiPainter lguiPainter = new NekoGlass.LguiPainter();
         private final RectF area = new RectF();
         private Object lguiLens;
+        /** M3: a sharp + frosted picture taken once as the popup opens. */
+        private PanelGlass.Snapshot snapshot;
+        private final PanelGlass.Painter panel = new PanelGlass.Painter();
 
         public Background(View host, @Nullable Drawable original) {
             this.host = host;
@@ -128,6 +132,21 @@ public final class GlassPopup {
             final float r = Math.min(dp(RADIUS_DP), Math.min(rect.width(), rect.height()) / 2f);
             final int base = color | 0xFF000000;
             final boolean dark = NekoGlass.isDark(base);
+
+            if (snapshot != null && host != null && PanelGlass.on(LguiDebug.KEY_M3_MENU) && canvas.isHardwareAccelerated()) {
+                path.rewind();
+                path.addRoundRect(rect, r, r, Path.Direction.CW);
+                canvas.save();
+                clipOut(canvas, path);
+                shadowPaint.setColor(dark ? 0xFF000000 : 0xFFFFFFFF);
+                shadowPaint.setShadowLayer(dp(10), 0, dp(3), Color.argb((int) ((dark ? 0x90 : 0x38) * a), 0, 0, 0));
+                canvas.drawRoundRect(rect, r, r, shadowPaint);
+                canvas.restore();
+                host.getLocationOnScreen(loc);
+                if (panel.draw(canvas, rect, r, r, r, r, snapshot, loc[0], loc[1], base, 0, a)) {
+                    return;
+                }
+            }
 
             if (NekoGlass.isLguiStyle() && blurShader != null && blur != null && !blur.isRecycled() && host != null
                     && drawLgui(canvas, b, r, base, a)) {
@@ -242,7 +261,9 @@ public final class GlassPopup {
                     final int[] rootLoc = new int[2];
                     root.getLocationOnScreen(rootLoc);
                     final float scale = root.getWidth() / (float) Math.max(1, bitmap.getWidth());
+                    final PanelGlass.Snapshot snapshot = PanelGlass.on(LguiDebug.KEY_M3_MENU) ? PanelGlass.capture(root) : null;
                     for (Background bg : backgrounds) {
+                        bg.snapshot = snapshot;
                         bg.setBlur(bitmap, scale, rootLoc[0], rootLoc[1]);
                     }
                     // Liquid Glass UI: GlassSelect's opening (swells out of the anchor, neck snaps, options stagger in)

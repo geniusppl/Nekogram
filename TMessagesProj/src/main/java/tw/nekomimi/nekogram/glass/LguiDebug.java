@@ -51,6 +51,14 @@ public final class LguiDebug {
     public static final String KEY_M2_LEGACY_MOTION = "nekoDbgM2LegacyMotion";
     public static final String KEY_M2_TABS_LEGACY_MOTION = "nekoDbgM2TabsLegacyMotion";
     private static boolean m2LegacyMotion, m2TabsLegacyMotion;
+    public static final String KEY_M3_MENU = "nekoDbgM3Menu";
+    public static final String KEY_M3_DIALOG = "nekoDbgM3Dialog";
+    public static final String KEY_M3_SHEET = "nekoDbgM3Sheet";
+    public static final String KEY_M3_TOP = "nekoDbgM3TopBar";
+    public static final String KEY_M3_INPUT = "nekoDbgM3Input";
+    public static final String KEY_M3_CARDS = "nekoDbgM3Cards";
+    public static final String KEY_M3_CLEAR = "nekoDbgM3Clear";
+    private static boolean m3Menu = true, m3Dialog = true, m3Sheet = true, m3Top = true, m3Input = true, m3Cards = true, m3Clear;
     private static boolean loaded;
 
     private static SharedPreferences prefs() {
@@ -76,6 +84,13 @@ public final class LguiDebug {
             tabsLens = p.getBoolean(KEY_TABS_LENS, true);
             m2LegacyMotion = p.getBoolean(KEY_M2_LEGACY_MOTION, false);
             m2TabsLegacyMotion = p.getBoolean(KEY_M2_TABS_LEGACY_MOTION, false);
+            m3Menu = p.getBoolean(KEY_M3_MENU, true);
+            m3Dialog = p.getBoolean(KEY_M3_DIALOG, true);
+            m3Sheet = p.getBoolean(KEY_M3_SHEET, true);
+            m3Top = p.getBoolean(KEY_M3_TOP, true);
+            m3Input = p.getBoolean(KEY_M3_INPUT, true);
+            m3Cards = p.getBoolean(KEY_M3_CARDS, true);
+            m3Clear = p.getBoolean(KEY_M3_CLEAR, false);
         } catch (Throwable ignore) {
         }
     }
@@ -172,6 +187,13 @@ public final class LguiDebug {
             case KEY_TABS_LENS: return tabsLens;
             case KEY_M2_LEGACY_MOTION: return m2LegacyMotion;
             case KEY_M2_TABS_LEGACY_MOTION: return m2TabsLegacyMotion;
+            case KEY_M3_MENU: return m3Menu;
+            case KEY_M3_DIALOG: return m3Dialog;
+            case KEY_M3_SHEET: return m3Sheet;
+            case KEY_M3_TOP: return m3Top;
+            case KEY_M3_INPUT: return m3Input;
+            case KEY_M3_CARDS: return m3Cards;
+            case KEY_M3_CLEAR: return m3Clear;
             default: return hud;
         }
     }
@@ -191,6 +213,13 @@ public final class LguiDebug {
             case KEY_TABS_LENS: tabsLens = v; break;
             case KEY_M2_LEGACY_MOTION: m2LegacyMotion = v; break;
             case KEY_M2_TABS_LEGACY_MOTION: m2TabsLegacyMotion = v; break;
+            case KEY_M3_MENU: m3Menu = v; break;
+            case KEY_M3_DIALOG: m3Dialog = v; break;
+            case KEY_M3_SHEET: m3Sheet = v; break;
+            case KEY_M3_TOP: m3Top = v; break;
+            case KEY_M3_INPUT: m3Input = v; break;
+            case KEY_M3_CARDS: m3Cards = v; break;
+            case KEY_M3_CLEAR: m3Clear = v; break;
             default: hud = v; break;
         }
         try {

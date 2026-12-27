@@ -276,6 +276,9 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     private final Theme.ResourcesProvider resourcesProvider;
     private boolean topAnimationAutoRepeat = true;
     private boolean blurredBackground;
+    // Nekogram M3 glass dialog: one picture of the screen per show
+    private org.telegram.ui.Components.liquidglass.PanelGlass.Snapshot nekoSnapshot;
+    private boolean nekoGlass;
     private boolean blurredNativeBackground;
     private int backgroundColor;
     float blurAlpha = 0.8f;
@@ -389,6 +392,10 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     public void show() {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
         dismissed = false;
+        if (progressViewStyle == ALERT_TYPE_MESSAGE && !super.isShowing()) {
+            nekoSnapshot = org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_DIALOG)
+                    ? org.telegram.ui.Components.liquidglass.PanelGlass.captureScreen() : null;
+        }
         super.show();
         startEnterAnimation();
         if (progressViewContainer != null && progressViewStyle == ALERT_TYPE_SPINNER) {
@@ -834,6 +841,18 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
 
     protected View inflateContent(boolean setContent) {
         containerView = new AlertDialogView(getContext());
+        nekoGlass = progressViewStyle == ALERT_TYPE_MESSAGE && shadowDrawable != null
+                && org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_DIALOG);
+        if (nekoGlass) {
+            // our glass instead of the window blur / CPU snapshot paths
+            blurredBackground = false;
+            blurredNativeBackground = false;
+            final Drawable original = shadowDrawable instanceof org.telegram.ui.Components.liquidglass.PanelGlass.Panel
+                    ? ((org.telegram.ui.Components.liquidglass.PanelGlass.Panel) shadowDrawable).getDrawable() : shadowDrawable;
+            shadowDrawable = new org.telegram.ui.Components.liquidglass.PanelGlass.Panel(original,
+                    tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_DIALOG, false, 20, () -> containerView, () -> nekoSnapshot);
+            shadowDrawable.setColorFilter(new PorterDuffColorFilter(backgroundColor, PorterDuff.Mode.MULTIPLY));
+        }
         containerView.setOrientation(LinearLayout.VERTICAL);
         if ((blurredBackground || progressViewStyle == ALERT_TYPE_SPINNER) && progressViewStyle != ALERT_TYPE_LOADING) {
             containerView.setBackground(null);
@@ -1896,8 +1915,9 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
         AndroidUtilities.cancelRunOnUIThread(exitTimeout);
         cancelWindowAnimation();
         if (!fromExit) {
-            containerView.setScaleX(WINDOW_ANIMATION_SCALE);
-            containerView.setScaleY(WINDOW_ANIMATION_SCALE);
+            final float from = nekoGlass ? org.telegram.ui.Components.liquidglass.PanelMotion.DIALOG_FROM : WINDOW_ANIMATION_SCALE;
+            containerView.setScaleX(from);
+            containerView.setScaleY(from);
             windowContentView.setAlpha(0f);
         }
         windowAnimator = createWindowAnimator(1f, 1f);
@@ -1955,18 +1975,25 @@ public class AlertDialog extends Dialog implements Drawable.Callback, Notificati
     }
 
     private AnimatorSet createWindowAnimator(float scale, float alpha) {
+        final boolean nekoIn = nekoGlass && alpha == 1f;
+        if (nekoGlass && !nekoIn) {
+            scale = org.telegram.ui.Components.liquidglass.PanelMotion.DIALOG_TO;
+        }
         // decelerate_quint and decelerate_cubic of the system's animations
-        final Interpolator scaleInterpolator = new DecelerateInterpolator(2.5f);
+        final Interpolator scaleInterpolator = nekoIn
+                ? org.telegram.ui.Components.liquidglass.PanelMotion::dialogIn : new DecelerateInterpolator(2.5f);
         final Interpolator alphaInterpolator = new DecelerateInterpolator(1.5f);
         final ArrayList<Animator> animators = new ArrayList<>();
         final ObjectAnimator scaleX = ObjectAnimator.ofFloat(containerView, View.SCALE_X, containerView.getScaleX(), scale);
         final ObjectAnimator scaleY = ObjectAnimator.ofFloat(containerView, View.SCALE_Y, containerView.getScaleY(), scale);
-        scaleX.setDuration(WINDOW_ANIMATION_SCALE_DURATION).setInterpolator(scaleInterpolator);
-        scaleY.setDuration(WINDOW_ANIMATION_SCALE_DURATION).setInterpolator(scaleInterpolator);
+        final long nekoScaleMs = !nekoGlass ? WINDOW_ANIMATION_SCALE_DURATION : nekoIn
+                ? org.telegram.ui.Components.liquidglass.PanelMotion.DIALOG_IN_MS : org.telegram.ui.Components.liquidglass.PanelMotion.DIALOG_OUT_MS;
+        scaleX.setDuration(nekoScaleMs).setInterpolator(scaleInterpolator);
+        scaleY.setDuration(nekoScaleMs).setInterpolator(scaleInterpolator);
         animators.add(scaleX);
         animators.add(scaleY);
         final ObjectAnimator alphaAnimator = ObjectAnimator.ofFloat(windowContentView, View.ALPHA, windowContentView.getAlpha(), alpha);
-        alphaAnimator.setDuration(WINDOW_ANIMATION_ALPHA_DURATION).setInterpolator(alphaInterpolator);
+        alphaAnimator.setDuration(nekoGlass ? org.telegram.ui.Components.liquidglass.PanelMotion.DIALOG_OUT_MS : WINDOW_ANIMATION_ALPHA_DURATION).setInterpolator(alphaInterpolator);
         animators.add(alphaAnimator);
         final AnimatorSet set = new AnimatorSet();
         set.playTogether(animators);

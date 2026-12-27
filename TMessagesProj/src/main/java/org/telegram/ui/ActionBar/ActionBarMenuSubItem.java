@@ -2,6 +2,7 @@ package org.telegram.ui.ActionBar;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import android.graphics.Canvas;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -20,6 +21,7 @@ import android.widget.TextView;
 
 import androidx.core.graphics.ColorUtils;
 
+import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
@@ -142,6 +144,47 @@ public class ActionBarMenuSubItem extends FrameLayout implements Theme.Colorable
 
     public void setEmojiCacheType(int cacheType) {
         textView.setCacheType(cacheType);
+    }
+
+    // Nekogram M3: the pressed row lifts and its content is magnified
+    private org.telegram.ui.Components.liquidglass.PressLift nekoLift;
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        final boolean pressed = isPressed();
+        if (nekoLift == null && pressed && org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_MENU)) {
+            nekoLift = new org.telegram.ui.Components.liquidglass.PressLift(this);
+        }
+        if (nekoLift != null) {
+            nekoLift.setPressed(pressed);
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        final float lift = nekoLift == null ? 0 : nekoLift.step();
+        if (lift < .005f) {
+            super.dispatchDraw(canvas);
+            return;
+        }
+        float end = imageView.getVisibility() == VISIBLE ? imageView.getRight() : 0;
+        if (textView.getVisibility() == VISIBLE && textView.getLayout() != null) {
+            float text = 0;
+            for (int i = 0; i < textView.getLayout().getLineCount(); i++) {
+                text = Math.max(text, textView.getLayout().getLineRight(i));
+            }
+            end = Math.max(end, textView.getLeft() + textView.getPaddingLeft() + text);
+        }
+        final boolean rtl = org.telegram.messenger.LocaleController.isRTL;
+        final float pivot = rtl ? getWidth() - AndroidUtilities.dp(18) : AndroidUtilities.dp(18);
+        // right-to-left rows keep a small fixed scale: their free side is not measured here
+        final float room = rtl || end <= pivot ? 1.06f : (getWidth() - AndroidUtilities.dp(8) - pivot) / (end - pivot);
+        final float scale = 1 + (Math.max(1f, Math.min(1.16f, room)) - 1) * lift;
+        final int save = canvas.save();
+        canvas.scale(scale, scale, pivot, getHeight() / 2f);
+        super.dispatchDraw(canvas);
+        canvas.restoreToCount(save);
     }
 
     @Override

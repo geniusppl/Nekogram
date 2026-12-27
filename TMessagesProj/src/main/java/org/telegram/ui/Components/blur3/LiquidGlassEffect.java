@@ -80,6 +80,27 @@ public class LiquidGlassEffect {
         return lgui;
     }
 
+    /** M3: toolbar pills and the input bar take PanelGlass in place of the rest glass. */
+    private boolean nekoPanel;
+    private float[] nekoKey;
+    private RuntimeShader nekoShader;
+
+    public void setNekoPanel(boolean panel) {
+        panel &= lguiRest;
+        if (nekoPanel != panel) {
+            nekoPanel = panel;
+            nekoKey = null;
+            // make the rest glass set itself up again
+            width = -1;
+            effectPool = null;
+            effect = null;
+        }
+    }
+
+    public boolean isNekoPanel() {
+        return nekoPanel;
+    }
+
     /** Liquid Glass UI rest glass (title bars, search, input): LguiRestGlass. */
     public boolean isLguiRest() {
         return lguiRest;
@@ -166,6 +187,28 @@ public class LiquidGlassEffect {
             radiusRightBottom = height * (1.0f - a);
         }
 
+        if (nekoPanel) {
+            final float scale = 1f / downsample;
+            final float[] key = {(bodyX + width / 2 - nodeOffsetX) * scale, (bodyY + height / 2 - nodeOffsetY) * scale,
+                    width / 2 * scale, height / 2 * scale, radiusLeftTop * scale, radiusRightTop * scale,
+                    radiusRightBottom * scale, radiusLeftBottom * scale, foregroundColor, downsample};
+            if (effect == null || !Arrays.equals(key, nekoKey)) {
+                if (nekoShader == null) {
+                    nekoShader = org.telegram.ui.Components.liquidglass.PanelGlass.liveShader();
+                }
+                final RenderEffect live = org.telegram.ui.Components.liquidglass.PanelGlass.liveEffect(nekoShader,
+                        AndroidUtilities.density * scale, key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], foregroundColor);
+                if (live != null) {
+                    nekoKey = key;
+                    node.setRenderEffect(effect = live);
+                    tw.nekomimi.nekogram.glass.LguiDebug.fxNew++;
+                    return;
+                }
+                setNekoPanel(false); // shader refused: the rest glass below
+            } else {
+                return;
+            }
+        }
         if (lgui) {
             final float s = lguiScale > 0 ? lguiScale : downsample;
             updateLgui(width, height, radiusLeftTop, radiusRightTop, radiusRightBottom, radiusLeftBottom, foregroundColor, s);

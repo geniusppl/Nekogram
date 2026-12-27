@@ -277,7 +277,9 @@ public final class GlassPopupGooey {
         if (Build.VERSION.SDK_INT < 33 || window == null || anchor == null || blur == null || backgrounds.isEmpty()) {
             return false;
         }
-        if (!NekoGlass.isLguiStyle() || !LguiDebug.menuFlowOn() || broken) {
+        // M3 menus open with the spring pop and wear the M3 material; with that switch off the gooey flow is back
+        if (!NekoGlass.isLguiStyle() || !LguiDebug.menuFlowOn() || broken
+                || org.telegram.ui.Components.liquidglass.PanelGlass.on(LguiDebug.KEY_M3_MENU)) {
             return false;
         }
         final View root = anchor.getRootView();

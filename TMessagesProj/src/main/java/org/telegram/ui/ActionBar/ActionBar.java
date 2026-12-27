@@ -233,6 +233,7 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
         glassColorProvider = colorProvider;
 
         glassDrawable = factory.create(this)
+                .setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP)
                 .setColorProvider(colorProvider)
                 .setPadding(dp(6));
         if (isForum) {
@@ -243,11 +244,13 @@ public class ActionBar extends FrameLayout implements FactorAnimator.Target, The
 
 
         glassDrawableBack = factory.create(this)
+                .setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP)
                 .setColorProvider(colorProvider)
                 .setRadius(dp(23))
                 .setPadding(dp(6));
 
         glassDrawableMenu = factory.create(this)
+                .setNekoSurface(BlurredBackgroundDrawable.NEKO_TOP)
                 .setColorProvider(colorProvider)
                 .setRadius(dp(23))
                 .setPadding(dp(6));

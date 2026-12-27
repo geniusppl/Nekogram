@@ -4,7 +4,7 @@ package org.telegram.ui.Components.liquidglass;
  *  MIT notices for the source optics and motion accompany BarMotion.java.
  */
 final class BarShaders {
-    private static final String COMMON = """
+    private static final String BAR_UNIFORMS = """
         uniform shader image;
         uniform shader mip;
         uniform float density;
@@ -12,6 +12,9 @@ final class BarShaders {
         uniform float4 world;    // scale xy and translation xy back into the M1 backdrop
         uniform float4 glow;     // contact xy, reach in px, intensity
         uniform float dark;
+        """;
+    /** Optics helpers shared with PanelShaders; they need the {@code density} uniform. */
+    static final String MATH = """
         float3 field(float2 p, float2 h) {
             float r = min(h.x,h.y);
             float2 v = p-clamp(p,r-h,h-r);
@@ -49,6 +52,7 @@ final class BarShaders {
             return min(seen+shine*k*line(-d,1.02)/max(cover(d),0.0001),float3(1.0));
         }
         """;
+    private static final String COMMON = BAR_UNIFORMS + MATH;
     private static final String BAR_FIELD = """
         float3 trackField(float2 p, float2 h) { return field(p,h); }
         float trackShadow(float2 q, float2 h) {
