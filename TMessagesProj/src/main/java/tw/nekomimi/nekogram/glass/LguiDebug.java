@@ -158,6 +158,60 @@ public final class LguiDebug {
         }
     }
 
+    // ---- cold-start numbers: frames that start in the first 3 s after the first onResume ----
+    private static boolean bootMeasured;
+    private static int shAll, fxAll; // totals the HUD's per-second reset has already taken
+    private static volatile String bootLine = "";
+
+    public static void bootMeasure(Window window) {
+        if (bootMeasured || window == null || Build.VERSION.SDK_INT < 24) {
+            return;
+        }
+        bootMeasured = true;
+        try {
+            final HandlerThread thread = new HandlerThread("nekoBoot");
+            thread.start();
+            final Handler handler = new Handler(thread.getLooper());
+            final long start = SystemClock.uptimeMillis();
+            // frames, max total ns, max issue ns, max sync ns, when the longest one started (ms)
+            final long[] v = new long[5];
+            final int[] counts = new int[2];
+            final Window.OnFrameMetricsAvailableListener listener = (w, fm, dropped) -> {
+                final long total = fm.getMetric(FrameMetrics.TOTAL_DURATION);
+                final long at = Math.max(0, SystemClock.uptimeMillis() - start - total / 1_000_000);
+                if (at >= 3000) {
+                    return;
+                }
+                v[0]++;
+                if (total > v[1]) {
+                    v[1] = total;
+                    v[4] = at;
+                }
+                v[2] = Math.max(v[2], fm.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION));
+                v[3] = Math.max(v[3], fm.getMetric(FrameMetrics.SYNC_DURATION));
+            };
+            window.addOnFrameMetricsAvailableListener(listener, handler);
+            AndroidUtilities.runOnUIThread(() -> {
+                counts[0] = shAll + shNew;
+                counts[1] = fxAll + fxNew;
+            }, 3000);
+            // later than the window it measures: a frame stuck in it still has to be delivered
+            AndroidUtilities.runOnUIThread(() -> handler.post(() -> {
+                bootLine = "BOOT3s frame max " + v[1] / 1_000_000 + " @+" + v[4] + "ms issue max " + v[2] / 1_000_000
+                        + " sync max " + v[3] / 1_000_000 + " frames " + v[0] + " shNew " + counts[0] + " fx " + counts[1];
+                android.util.Log.i("NekoBoot", bootLine);
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        window.removeOnFrameMetricsAvailableListener(listener);
+                    } catch (Throwable ignore) {
+                    }
+                    thread.quitSafely();
+                });
+            }), 8000);
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static boolean barCheapOn() {
         load();
         return barCheap;
@@ -633,6 +687,8 @@ public final class LguiDebug {
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
             lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0) + (NekoGlass.isLguiStyle() ? (m2LegacyMotion ? " M2:M1" : " M2:demo") + (m2TabsLegacyMotion ? " tabs:M1" : " tabs:demo") : "");
+            shAll += shNew;
+            fxAll += fxNew;
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = barCache = tabCache = 0;
             resetTimes();
             final int before = extra.size();
@@ -641,6 +697,7 @@ public final class LguiDebug {
                 worstFrame = worstFrameNs == 0 ? "" : worstFrame;
                 worstFrameNs = 0;
             }
+            if (bootLine.length() > 0) wrap(bootLine);
             if (worstFrame.length() > 0) wrap(worstFrame);
             for (String t : stallTexts()) wrap(t);
             if (extra.size() != before) requestLayout();

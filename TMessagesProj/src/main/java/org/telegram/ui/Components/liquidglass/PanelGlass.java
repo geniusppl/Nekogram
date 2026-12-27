@@ -173,6 +173,7 @@ public final class PanelGlass {
                               Shader sharp, Shader frost, int color, float dim, float alpha) {
             if (shader == null) {
                 shader = new RuntimeShader(PanelShaders.SNAPSHOT);
+                LguiDebug.shNew++;
                 paint.setShader((RuntimeShader) shader);
             }
             final RuntimeShader s = (RuntimeShader) shader;
@@ -208,6 +209,7 @@ public final class PanelGlass {
     @TargetApi(33)
     public static RuntimeShader liveShader() {
         try {
+            LguiDebug.shNew++;
             return new RuntimeShader(PanelShaders.LIVE);
         } catch (RuntimeException e) {
             broken = true;

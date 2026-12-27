@@ -20,12 +20,10 @@ final class PanelShaders {
         uniform float opacity;
         uniform float outside; // 1 = pass the source through outside the shape (RenderEffect)
         """;
-    private static final String COARSE_TAPS = """
-        float3 coarse(float2 p) {
-            float d = 2.0*density;
-            return 0.25*(float3(image.eval(p+float2(d,d)).rgb)+float3(image.eval(p+float2(-d,d)).rgb)
-                +float3(image.eval(p+float2(d,-d)).rgb)+float3(image.eval(p+float2(-d,-d)).rgb));
-        }
+    // The live material always runs with frost = 0, so coarse() is never reached: keep it a stub
+    // instead of four taps inlined into all seven seen() calls of the program.
+    private static final String COARSE_NONE = """
+        float3 coarse(float2 p) { return float3(image.eval(p).rgb); }
         """;
     private static final String COARSE_MIP = """
         uniform shader mip;
@@ -94,7 +92,7 @@ final class PanelShaders {
     /** Paint shader over a snapshot: {@code mip} is the frosted copy. */
     static final String SNAPSHOT = INPUTS + COARSE_MIP + BarShaders.MATH + BODY;
     /** RenderEffect over a live node: only {@code image} can be bound. */
-    static final String LIVE = INPUTS + COARSE_TAPS + BarShaders.MATH + BODY;
+    static final String LIVE = INPUTS + COARSE_NONE + BarShaders.MATH + BODY;
 
     private PanelShaders() {}
 }

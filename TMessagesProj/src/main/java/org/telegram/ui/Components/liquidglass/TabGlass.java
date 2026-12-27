@@ -52,6 +52,9 @@ public final class TabGlass {
     private float flashX, flashY;
     private final ViewTreeObserver.OnScrollChangedListener onScroll = this::dirty;
     private final Runnable warmup = this::refresh;
+    // The lens programs are not needed until a press: compile them after the launch frames, one at a time.
+    private static final long BAR_LENS_WARM_MS = 900, FOLDER_LENS_WARM_MS = 1600, WARM_RETRY_MS = 500;
+    private final Runnable lensWarm = this::warmLens;
     private final Runnable capture = this::capture;
     private final Choreographer.FrameCallback tick = this::frame;
     private ViewTreeObserver observer;
@@ -102,6 +105,8 @@ public final class TabGlass {
 
     private void stop() {
         owner.removeCallbacks(capture);
+        owner.removeCallbacks(lensWarm);
+        needsWarmLens = false;
         scheduled = false;
         busy = animating = false;
         if (observer != null && observer.isAlive()) observer.removeOnScrollChangedListener(onScroll);
@@ -128,7 +133,6 @@ public final class TabGlass {
                 renderer = new Renderer(density, bottom);
                 fallbackTone = tone.get();
                 renderer.fallback(fallbackTone);
-                needsWarmLens = true;
             } catch (RuntimeException ex) {
                 android.util.Log.w("M1TabGlass", "RuntimeShader unavailable", ex);
                 renderer = null;
@@ -143,10 +147,21 @@ public final class TabGlass {
             observer.addOnScrollChangedListener(onScroll);
             updateHud();
             dirty();
+            owner.postDelayed(lensWarm, bottom ? BAR_LENS_WARM_MS : FOLDER_LENS_WARM_MS);
         } else {
             stop();
         }
         onModeChanged.run();
+        owner.invalidate();
+    }
+
+    private void warmLens() {
+        if (!active) return;
+        if (busy || animating) {
+            owner.postDelayed(lensWarm, WARM_RETRY_MS);
+            return;
+        }
+        needsWarmLens = true;
         owner.invalidate();
     }
 
@@ -522,6 +537,7 @@ public final class TabGlass {
         Renderer(float density, boolean bottom) {
             track = new RuntimeShader(bottom ? BarShaders.TRACK : BarShaders.FOLDER_TRACK);
             lens = new RuntimeShader(bottom ? BarShaders.LENS : BarShaders.FOLDER_LENS);
+            LguiDebug.shNew += 2;
             track.setFloatUniform("density", density);
             lens.setFloatUniform("density", density);
             trackPaint.setShader(track);

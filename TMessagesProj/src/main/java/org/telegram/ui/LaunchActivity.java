@@ -7230,6 +7230,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         try {
             // Nekogram: this launch got its first frame up; clears the startup crash flag 5 s later
             tw.nekomimi.nekogram.glass.LguiDebug.bootFirstFrame(getWindow().getDecorView());
+            tw.nekomimi.nekogram.glass.LguiDebug.bootMeasure(getWindow());
         } catch (Throwable ignore) {
         }
         WidgetMedia.onAppPaused(false);
