@@ -4284,8 +4284,23 @@ public class ChatActivityEnterView extends FrameLayout implements
                     return super.dispatchTouchEvent(event);
                 }
 
+                private org.telegram.ui.Components.liquidglass.PressLift nekoLift;
+
+                @Override
+                public void setPressed(boolean pressed) {
+                    super.setPressed(pressed);
+                    if (nekoLift == null && pressed && org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT)) {
+                        nekoLift = new org.telegram.ui.Components.liquidglass.PressLift(this);
+                    }
+                    if (nekoLift != null) nekoLift.setPressed(pressed);
+                }
+
                 @Override
                 public void draw(@NonNull Canvas canvas) {
+                    final float lift = nekoLift == null ? 0 : nekoLift.step();
+                    if (lift >= .005f) {
+                        nekoLift.drawCircle(canvas, lift, getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) / 2f - dp(4));
+                    }
                     // [DICTATION] hidden under the dictation controls whatever the composer's own attach animations
                     // (a transition resetting its alpha showed it over the ■ / send button while listening)
                     if (dictationButtonsHidden >= 1f) return;
@@ -20176,10 +20191,32 @@ public class ChatActivityEnterView extends FrameLayout implements
             invalidate();
         }
 
+        // Nekogram M3: lift + magnify instead of the shrink bounce
+        private org.telegram.ui.Components.liquidglass.PressLift nekoLift;
+
         @Override
         public void setPressed(boolean pressed) {
             super.setPressed(pressed);
-            bounce.setPressed(pressed);
+            if (nekoLift == null && pressed && org.telegram.ui.Components.liquidglass.PanelGlass.on(tw.nekomimi.nekogram.glass.LguiDebug.KEY_M3_INPUT)) {
+                nekoLift = new org.telegram.ui.Components.liquidglass.PressLift(this);
+            }
+            if (nekoLift != null) {
+                nekoLift.setPressed(pressed);
+            } else {
+                bounce.setPressed(pressed);
+            }
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas) {
+            final float lift = nekoLift == null ? 0 : nekoLift.step();
+            final int save = canvas.save();
+            if (lift >= .005f) {
+                nekoLift.drawCircle(canvas, lift, getWidth() - Math.min(getWidth(), getHeight()) / 2f, getHeight() / 2f,
+                        Math.min(getWidth(), getHeight()) / 2f - dp(6));
+            }
+            drawButton(canvas);
+            canvas.restoreToCount(save);
         }
 
         private Drawable ephemeralOutlineDrawable;
@@ -20411,8 +20448,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             super.onDraw(canvas);
         }
 
-        @Override
-        public void draw(@NonNull Canvas canvas) {
+        private void drawButton(@NonNull Canvas canvas) {
             if (!locked) {
                 super.draw(canvas);
                 return;
