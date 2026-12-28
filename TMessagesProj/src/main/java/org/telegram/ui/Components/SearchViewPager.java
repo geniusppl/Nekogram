@@ -79,6 +79,7 @@ import org.telegram.ui.ReportBottomSheet;
 import org.telegram.ui.SearchAdsInfoBottomSheet;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Set;
@@ -141,6 +142,7 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
     public final static int deleteItemId = 202;
     public final static int speedItemId = 203;
     public final static int saveItemId = 204;
+    public final static int selectAllItemId = 205;
 
     private ActionBarMenuItem speedItem;
     private ActionBarMenuItem gotoItem;
@@ -148,6 +150,9 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
     private ActionBarMenuItem forwardNoQuoteItem;
     private ActionBarMenuItem saveItem;
     private ActionBarMenuItem deleteItem;
+    private ActionBarMenuItem selectAllItem;
+    // set by "select all": the 100 item limit of manual selection no longer applies
+    private boolean selectionUnlimited;
 
     private ActionBarMenu actionMode;
 
@@ -997,6 +1002,7 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
             gotoItem = actionMode.addItemWithWidth(gotoItemId, R.drawable.msg_message, AndroidUtilities.dp(54), getString(R.string.AccDescrGoToMessage));
             forwardItem = actionMode.addItemWithWidth(forwardItemId, R.drawable.msg_forward, AndroidUtilities.dp(54), getString(R.string.Forward));
             forwardNoQuoteItem = actionMode.addItemWithWidth(forwardNoQuoteItemId, R.drawable.msg_forward, AndroidUtilities.dp(54), getString(R.string.NoQuoteForward));
+            selectAllItem = actionMode.addItemWithWidth(selectAllItemId, R.drawable.msg_select, AndroidUtilities.dp(54), getString(R.string.SelectAll));
             saveItem = actionMode.addItemWithWidth(saveItemId, R.drawable.msg_download, AndroidUtilities.dp(54), getString(R.string.SaveToDownloads));
             deleteItem = actionMode.addItemWithWidth(deleteItemId, R.drawable.msg_delete, AndroidUtilities.dp(54), getString(R.string.Delete));
         }
@@ -1022,9 +1028,11 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
             forwardNoQuoteItem.setVisibility(NekoConfig.showNoQuoteForward ? View.VISIBLE : View.GONE);
             forwardNoQuoteItem.setIcon(new ForwardDrawable(ForwardItem.ID_FORWARD_NOQUOTE, false));
             deleteItem.setVisibility(View.VISIBLE);
+            updateSelectAllVisibility(viewPages[0]);
         } else {
             parent.getActionBar().hideActionMode();
             selectedFiles.clear();
+            selectionUnlimited = false;
             for (int i = 0; i < getChildCount(); i++) {
                 if (getChildAt(i) instanceof FilteredSearchView) {
                     ((FilteredSearchView)getChildAt(i)).update();
@@ -1059,7 +1067,9 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
     }
 
     public void onActionBarItemClick(int id) {
-        if (id == deleteItemId) {
+        if (id == selectAllItemId) {
+            toggleSelectAll();
+        } else if (id == deleteItemId) {
             if (parent == null || parent.getParentActivity() == null) {
                 return;
             }
@@ -1112,6 +1122,10 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
         } else if (id == forwardItemId || id == forwardNoQuoteItemId || id == forwardNoCaptionItemId) {
             ForwardItem.setLastForwardOption(id);
             ArrayList<MessageObject> fmessages = new ArrayList<>(selectedFiles.values());
+            // oldest first per chat, so that albums stay together and large batches keep their order
+            Collections.sort(fmessages, (a, b) -> a.getDialogId() != b.getDialogId()
+                    ? Long.compare(a.getDialogId(), b.getDialogId())
+                    : Integer.compare(a.getId(), b.getId()));
             ForwardContext forwardContext = () -> fmessages;
             forwardContext.setForwardParams(id == forwardNoQuoteItemId, id == forwardNoQuoteItemId);
             if (NekoConfig.quickForward) {
@@ -1208,12 +1222,149 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
         showActionMode(false);
     }
 
+    private void updateSelectionState() {
+        selectedMessagesCountTextView.setNumber(selectedFiles.size(), true);
+        if (gotoItem != null) {
+            gotoItem.setVisibility(selectedFiles.size() == 1 ? View.VISIBLE : View.GONE);
+        }
+        if (speedItem != null) {
+            boolean visible = isSpeedItemVisible();
+            int v = visible ? View.VISIBLE : View.GONE;
+            if (speedItem.getVisibility() != v) {
+                speedItem.setVisibility(v);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    AnimatedVectorDrawable drawable = (AnimatedVectorDrawable) speedItem.getIconView().getDrawable();
+                    ThemeBind.drawableColorFilter(this, drawable, Theme.key_actionBarActionModeDefaultIcon, PorterDuff.Mode.SRC_IN);
+                    if (visible) {
+                        drawable.start();
+                    } else {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            drawable.reset();
+                        } else {
+                            drawable.setVisible(false, true);
+                        }
+                    }
+                }
+            }
+        }
+        boolean canShowDelete = true;
+        boolean canShowSave = true;
+        Set<FilteredSearchView.MessageHashId> keySet = selectedFiles.keySet();
+        for (FilteredSearchView.MessageHashId key : keySet) {
+            var messageObject = selectedFiles.get(key);
+            if (!messageObject.isDownloadingFile) {
+                canShowDelete = false;
+                canShowSave = false;
+                break;
+            }
+            if (messageObject.getDocument() == null) {
+                canShowSave = false;
+            }
+        }
+        if (saveItem != null) {
+            saveItem.setVisibility(canShowSave ? View.VISIBLE : View.GONE);
+        }
+        if (deleteItem != null) {
+            deleteItem.setVisibility(canShowDelete ? View.VISIBLE : View.GONE);
+        }
+        fitActionItems();
+    }
+
+    /** Messages currently loaded by the list on the given page, null if the page has no selectable list */
+    private ArrayList<MessageObject> getSelectableItems(View page) {
+        if (page instanceof SearchDownloadsContainer) {
+            SearchDownloadsContainer downloads = (SearchDownloadsContainer) page;
+            ArrayList<MessageObject> items = new ArrayList<>(downloads.currentLoadingFiles);
+            items.addAll(downloads.recentLoadingFiles);
+            return items;
+        }
+        if (page == searchContainer && noMediaFiltersSearchView.getVisibility() == View.VISIBLE) {
+            page = noMediaFiltersSearchView;
+        }
+        if (page instanceof FilteredSearchView) {
+            return new ArrayList<>(((FilteredSearchView) page).messages);
+        }
+        return null;
+    }
+
+    private void updateSelectAllVisibility(View page) {
+        if (selectAllItem != null) {
+            selectAllItem.setVisibility(getSelectableItems(page) != null ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /** Selects everything loaded on the current tab, or deselects it when it is all selected already */
+    private void toggleSelectAll() {
+        if (!isActionModeShowed) {
+            return;
+        }
+        View page = viewPages[0];
+        ArrayList<MessageObject> items = getSelectableItems(page);
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        HashMap<FilteredSearchView.MessageHashId, MessageObject> pageItems = new HashMap<>();
+        for (MessageObject message : items) {
+            pageItems.put(new FilteredSearchView.MessageHashId(message.getId(), message.getDialogId()), message);
+        }
+        if (selectedFiles.keySet().containsAll(pageItems.keySet())) {
+            selectedFiles.keySet().removeAll(pageItems.keySet());
+            if (selectedFiles.isEmpty()) {
+                showActionMode(false);
+                return;
+            }
+        } else {
+            selectionUnlimited = true;
+            selectedFiles.putAll(pageItems);
+        }
+        updateSelectionState();
+        if (page instanceof SearchDownloadsContainer) {
+            RecyclerView.Adapter<?> adapter = ((SearchDownloadsContainer) page).recyclerListView.getAdapter();
+            adapter.notifyItemRangeChanged(0, adapter.getItemCount());
+        } else if (page == searchContainer) {
+            noMediaFiltersSearchView.update();
+        } else {
+            ((FilteredSearchView) page).update();
+        }
+    }
+
+    /** Narrows the action buttons on small screens so the selected counter stays readable */
+    private void fitActionItems() {
+        if (selectedMessagesCountTextView == null) {
+            return;
+        }
+        View[] items = {speedItem, gotoItem, forwardItem, forwardNoQuoteItem, selectAllItem, saveItem, deleteItem};
+        int visible = 0;
+        for (View item : items) {
+            if (item != null && item.getVisibility() == View.VISIBLE) {
+                visible++;
+            }
+        }
+        if (visible == 0) {
+            return;
+        }
+        int width = parent.getActionBar().getWidth();
+        if (width <= 0) {
+            width = AndroidUtilities.displaySize.x;
+        }
+        int available = width - ((MarginLayoutParams) selectedMessagesCountTextView.getLayoutParams()).leftMargin
+                - (actionModeCloseView != null ? AndroidUtilities.dp(54) : 0) - AndroidUtilities.dp(40);
+        int itemWidth = Math.max(AndroidUtilities.dp(36), Math.min(AndroidUtilities.dp(54), available / visible));
+        for (View item : items) {
+            if (item != null && item.getLayoutParams().width != itemWidth) {
+                item.getLayoutParams().width = itemWidth;
+                item.requestLayout();
+            }
+        }
+    }
+
     public void toggleItemSelection(MessageObject message, View view, int a) {
         FilteredSearchView.MessageHashId hashId = new FilteredSearchView.MessageHashId(message.getId(), message.getDialogId());
         if (selectedFiles.containsKey(hashId)) {
             selectedFiles.remove(hashId);
         } else {
-            if (selectedFiles.size() >= 100) {
+            if (!selectionUnlimited && selectedFiles.size() >= 100) {
                 return;
             }
             selectedFiles.put(hashId, message);
@@ -1221,51 +1372,7 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
         if (selectedFiles.size() == 0) {
             showActionMode(false);
         } else {
-            selectedMessagesCountTextView.setNumber(selectedFiles.size(), true);
-            if (gotoItem != null) {
-                gotoItem.setVisibility(selectedFiles.size() == 1 ? View.VISIBLE : View.GONE);
-            }
-            if (speedItem != null) {
-                boolean visible = isSpeedItemVisible();
-                int v = visible ? View.VISIBLE : View.GONE;
-                if (speedItem.getVisibility() != v) {
-                    speedItem.setVisibility(v);
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        AnimatedVectorDrawable drawable = (AnimatedVectorDrawable) speedItem.getIconView().getDrawable();
-                        ThemeBind.drawableColorFilter(this, drawable, Theme.key_actionBarActionModeDefaultIcon, PorterDuff.Mode.SRC_IN);
-                        if (visible) {
-                            drawable.start();
-                        } else {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                drawable.reset();
-                            } else {
-                                drawable.setVisible(false, true);
-                            }
-                        }
-                    }
-                }
-            }
-            boolean canShowDelete = true;
-            boolean canShowSave = true;
-            Set<FilteredSearchView.MessageHashId> keySet = selectedFiles.keySet();
-            for (FilteredSearchView.MessageHashId key : keySet) {
-                var messageObject = selectedFiles.get(key);
-                if (!messageObject.isDownloadingFile) {
-                    canShowDelete = false;
-                    canShowSave = false;
-                    break;
-                }
-                if (messageObject.getDocument() == null) {
-                    canShowSave = false;
-                }
-            }
-            if (saveItem != null) {
-                saveItem.setVisibility(canShowSave ? View.VISIBLE : View.GONE);
-            }
-            if (deleteItem != null) {
-                deleteItem.setVisibility(canShowDelete ? View.VISIBLE : View.GONE);
-            }
+            updateSelectionState();
         }
         if (view instanceof SharedDocumentCell) {
             ((SharedDocumentCell) view).setChecked(selectedFiles.containsKey(hashId), true);
@@ -1294,6 +1401,10 @@ public class SearchViewPager extends ViewPagerFixed implements FilteredSearchVie
 
     @Override
     protected void onItemSelected(View currentPage, View oldPage, int position, int oldPosition) {
+        if (isActionModeShowed) {
+            updateSelectAllVisibility(currentPage);
+            fitActionItems();
+        }
         if (position == 0) {
             if (noMediaFiltersSearchView.getVisibility() == View.VISIBLE) {
                 noMediaFiltersSearchView.setDelegate(filteredSearchViewDelegate, false);
