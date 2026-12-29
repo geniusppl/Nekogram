@@ -24,10 +24,8 @@ import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Storage.CacheModel;
 
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
@@ -286,18 +284,14 @@ public class FileLoadOperation {
     private static final int DOWNLOAD_SYNC_BYTES = 4 * 1024 * 1024;
     private static final long DOWNLOAD_SYNC_MS = 1500;
     private AtomicFile downloadCheckpoint;
+    private final DownloadBatchSync downloadBatchSync = new DownloadBatchSync();
     private int unsyncedDownloadBytes;
     private boolean downloadCheckpointSawCdn;
     private final Runnable syncDownloadLater = () -> {
         if (this.state != stateDownloading || this.fileOutputStream == null) {
             return;
         }
-        try {
-            syncDownloadBatch(true);
-        } catch (IOException e) {
-            FileLog.e(e, false);
-            onFail(false, AndroidUtilities.isENOSPC(e) ? -1 : 0);
-        }
+        syncDownloadBatch();
     };
 
     private void loadDownloadCheckpoint() throws IOException {
@@ -341,31 +335,27 @@ public class FileLoadOperation {
         }
     }
 
-    private void syncDownloadBatch(boolean saveCheckpoint) throws IOException {
+    private void syncDownloadBatch() {
         if (downloadCheckpoint == null || unsyncedDownloadBytes == 0) {
             return;
         }
         Utilities.stageQueue.cancelRunnable(syncDownloadLater);
-        fileOutputStream.getFD().sync();
-        if (saveCheckpoint && !downloadCheckpointSawCdn && !notLoadedBytesRanges.isEmpty()) {
-            // Publish a new snapshot only after the corresponding data is durable.
-            FileOutputStream file = downloadCheckpoint.startWrite();
-            try {
-                DataOutputStream out = new DataOutputStream(file);
-                out.writeInt(notLoadedBytesRanges.size());
-                for (Range range : notLoadedBytesRanges) {
-                    out.writeLong(range.start);
-                    out.writeLong(range.end);
-                }
-                out.flush();
-                file.getFD().sync();
-                downloadCheckpoint.finishWrite(file);
-            } catch (IOException e) {
-                downloadCheckpoint.failWrite(file);
-                throw e;
-            }
-        }
         unsyncedDownloadBytes = 0;
+        if (downloadCheckpointSawCdn || notLoadedBytesRanges.isEmpty()) {
+            return;
+        }
+        long[] missing = new long[notLoadedBytesRanges.size() * 2];
+        for (int i = 0; i < notLoadedBytesRanges.size(); i++) {
+            Range range = notLoadedBytesRanges.get(i);
+            missing[i * 2] = range.start;
+            missing[i * 2 + 1] = range.end;
+        }
+        downloadBatchSync.checkpoint(cacheFileTemp, downloadCheckpoint, missing, e -> Utilities.stageQueue.postRunnable(() -> {
+            FileLog.e(e, false);
+            if (state == stateDownloading) {
+                onFail(false, AndroidUtilities.isENOSPC(e) ? -1 : 0);
+            }
+        }));
     }
     private RandomAccessFile fiv;
     private RandomAccessFile filePartsStream;
@@ -397,6 +387,15 @@ public class FileLoadOperation {
         Log.i("NekoDownloadAB", String.format(Locale.ROOT,
                 "bytes=%d elapsed_ms=%d MB/s=%.2f premium_wait=%b",
                 totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait));
+        DownloadBenchmarkHistory.Record record = new DownloadBenchmarkHistory.Record(
+                System.currentTimeMillis(), totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                DownloadBenchmarkHistory.append(new File(ApplicationLoader.getFilesDirFixed(), DownloadBenchmarkHistory.FILE_NAME), record);
+            } catch (IOException e) {
+                FileLog.e(e);
+            }
+        });
         String text = String.format(Locale.ROOT, "下载完成：%.2f MB/s · %.1f 秒%s",
                 mbPerSecond, elapsedMs / 1000.0, caughtPremiumFloodWait ? " · 会员限流" : "");
         AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext, text, Toast.LENGTH_LONG).show());
@@ -1586,6 +1585,7 @@ public class FileLoadOperation {
             if (cacheFileParts != null) {
                 try {
                     if (downloadCheckpoint != null) {
+                        downloadBatchSync.invalidate();
                         downloadCheckpoint.delete();
                     } else if (!cacheFileParts.delete()) {
                         cacheFileParts.deleteOnExit();
@@ -1665,6 +1665,8 @@ public class FileLoadOperation {
     private void cleanup() {
         if (downloadCheckpoint != null) {
             Utilities.stageQueue.cancelRunnable(syncDownloadLater);
+            downloadBatchSync.invalidate();
+            unsyncedDownloadBytes = 0;
         }
         try {
             if (fileOutputStream != null) {
@@ -1755,12 +1757,10 @@ public class FileLoadOperation {
         if (state != stateDownloading && state != stateCancelling) {
             return;
         }
-        try {
-            syncDownloadBatch(false);
-        } catch (IOException e) {
-            FileLog.e(e, false);
-            onFail(false, AndroidUtilities.isENOSPC(e) ? -1 : 0);
-            return;
+        if (downloadCheckpoint != null && unsyncedDownloadBytes != 0) {
+            // The tail is flushed in the background; completion does not wait for it.
+            unsyncedDownloadBytes = 0;
+            DownloadBatchSync.flushFinished(cacheFileTemp);
         }
         state = stateFinished;
         notifyStreamListeners();
@@ -2182,7 +2182,7 @@ public class FileLoadOperation {
                         boolean clean = unsyncedDownloadBytes == 0;
                         unsyncedDownloadBytes += currentBytesSize;
                         if (unsyncedDownloadBytes >= DOWNLOAD_SYNC_BYTES) {
-                            syncDownloadBatch(true);
+                            syncDownloadBatch();
                         } else if (clean) {
                             Utilities.stageQueue.postRunnable(syncDownloadLater, DOWNLOAD_SYNC_MS);
                         }
