@@ -9,6 +9,8 @@
 package org.telegram.messenger;
 
 import android.os.SystemClock;
+import android.util.Log;
+import android.widget.Toast;
 
 import org.telegram.messenger.utils.ImmutableByteArrayOutputStream;
 import org.telegram.tgnet.ConnectionsManager;
@@ -28,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
 import java.util.zip.GZIPInputStream;
@@ -289,6 +292,25 @@ public class FileLoadOperation {
     private int currentType;
     public FilePathDatabase.PathData pathSaveData;
     private long startTime;
+    private static final long BENCHMARK_MIN_BYTES = 20_000_000L;
+    private long downloadBenchmarkStartMs = -1;
+    private boolean benchmarkReusedPreload;
+
+    private void reportDownloadBenchmark(int finishCode) {
+        if (finishCode != FINISH_CODE_DEFAULT || downloadBenchmarkStartMs < 0 || benchmarkReusedPreload ||
+                totalBytesCount < BENCHMARK_MIN_BYTES || downloadedBytes < totalBytesCount) {
+            return;
+        }
+        long elapsedMs = Math.max(1L, SystemClock.elapsedRealtime() - downloadBenchmarkStartMs);
+        downloadBenchmarkStartMs = -1;
+        double mbPerSecond = totalBytesCount / (elapsedMs * 1000.0);
+        Log.i("NekoDownloadAB", String.format(Locale.ROOT,
+                "bytes=%d elapsed_ms=%d MB/s=%.2f premium_wait=%b",
+                totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait));
+        String text = String.format(Locale.ROOT, "下载完成：%.2f MB/s · %.1f 秒%s",
+                mbPerSecond, elapsedMs / 1000.0, caughtPremiumFloodWait ? " · 会员限流" : "");
+        AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext, text, Toast.LENGTH_LONG).show());
+    }
     private FileLoaderPriorityQueue priorityQueue;
 
     public interface FileLoadOperationDelegate {
@@ -1321,6 +1343,10 @@ public class FileLoadOperation {
                 onFail(true, 0);
                 return false;
             }
+            // Only a fresh full download is a comparable measurement.
+            downloadBenchmarkStartMs = !isPreloadVideoOperation && preloadPrefixSize == 0 && downloadedBytes == 0 &&
+                    totalBytesCount >= BENCHMARK_MIN_BYTES ? SystemClock.elapsedRealtime() : -1;
+            benchmarkReusedPreload = false;
             started = true;
             Utilities.stageQueue.postRunnable(() -> {
                 boolean videoPreloaded = isPreloadVideoOperation && preloaded[0];
@@ -1764,6 +1790,7 @@ public class FileLoadOperation {
                             }
                         }
                     }
+                    reportDownloadBenchmark(finishCode);
                     delegate.didFinishLoadingFile(FileLoadOperation.this, cacheFileFinal);
                 });
             });
@@ -2515,6 +2542,7 @@ public class FileLoadOperation {
                         preloadStream.getChannel().read(buffer.buffer);
                         buffer.buffer.position(0);
                         requestInfo.response.bytes = buffer;
+                        benchmarkReusedPreload = true;
                         Utilities.stageQueue.postRunnable(() -> {
                             processRequestResult(requestInfo, null);
                             requestInfo.response.freeResources();

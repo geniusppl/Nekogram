@@ -39,6 +39,7 @@
 
 #ifdef ANDROID
 #include <jni.h>
+#include <android/log.h>
 JavaVM *javaVm = nullptr;
 JNIEnv *jniEnv[MAX_ACCOUNT_COUNT];
 jclass jclass_ByteBuffer = nullptr;
@@ -1308,6 +1309,16 @@ bool ConnectionsManager::processRequestResult(Request *request, std::unique_ptr<
                             waitTime = 2;
                         }
                         discardResponse = false;
+                    }
+                    const bool fileFloodWait =
+                        (request->connectionType & 0xffff) == ConnectionTypeDownload && !request->isCancelRequest() &&
+                        (error->error_message.compare(0, floodWait.size(), floodWait) == 0 ||
+                         error->error_message.compare(0, premiumFloodWait.size(), premiumFloodWait) == 0);
+                    if (fileFloodWait) {
+#ifdef ANDROID
+                        __android_log_print(ANDROID_LOG_INFO, "NekoDownloadAB", "download_wait dc=%u seconds=%d premium=%d",
+                            static_cast<unsigned>(datacenter->getDatacenterId()), waitTime, isPremiumFloodWait);
+#endif
                     }
                     request->premiumFloodWait = isPremiumFloodWait;
                     request->failedByFloodWait = waitTime;
