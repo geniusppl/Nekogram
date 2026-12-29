@@ -364,4 +364,9 @@
     <string name="GlassStyleLgui">Liquid Glass UI</string>
     <string name="GlassStyleUnavailable">(unavailable, fell back)</string>
     <string name="GlassStyleFlClash">FlClash</string>
+    <string name="DownloadHistory" translatable="false">下载测速记录</string>
+    <string name="DownloadHistoryEmpty" translatable="false">还没有记录。完成一次 20 MB 以上的全新下载后会出现在这里。</string>
+    <string name="DownloadHistoryReadFailed" translatable="false">读取记录失败。</string>
+    <string name="DownloadHistoryClear" translatable="false">清空记录</string>
+    <string name="DownloadHistoryClearConfirm" translatable="false">确定删除全部下载测速记录吗？</string>
 </resources>

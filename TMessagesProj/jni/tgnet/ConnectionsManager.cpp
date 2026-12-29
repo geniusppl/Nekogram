@@ -39,6 +39,7 @@
 
 #ifdef ANDROID
 #include <jni.h>
+#include <android/log.h>
 JavaVM *javaVm = nullptr;
 JNIEnv *jniEnv[MAX_ACCOUNT_COUNT];
 jclass jclass_ByteBuffer = nullptr;
@@ -46,6 +47,7 @@ jmethodID jclass_ByteBuffer_allocateDirect = nullptr;
 #endif
 
 static bool done = false;
+static uint32_t getDownloadSize(Request *request);
 
 ConnectionsManager::ConnectionsManager(int32_t instance) {
     instanceNum = instance;
@@ -217,7 +219,16 @@ void ConnectionsManager::select() {
     if (engineMode && !engine->proxyChecks.empty()) {
         engineCheckProxyTimeouts();
     }
-    int eventsCount = epoll_wait(epolFd, epollEvents, 128, callEvents(getCurrentTimeMonotonicMillis()));
+    const int64_t beforePoll = getCurrentTimeMonotonicMillis();
+    int timeout = callEvents(beforePoll);
+    if (!engineMode && !networkPaused && nextDownloadPacingWake > 0) {
+        timeout = static_cast<int>(std::min<int64_t>(timeout, std::max<int64_t>(0, nextDownloadPacingWake - beforePoll)));
+        // The next scheduling pass can re-arm this if work is still blocked.
+        if (nextDownloadPacingWake <= beforePoll) {
+            nextDownloadPacingWake = 0;
+        }
+    }
+    int eventsCount = epoll_wait(epolFd, epollEvents, 128, timeout);
     checkPendingTasks();
     int64_t now = getCurrentTimeMonotonicMillis();
     callEvents(now);
@@ -1308,6 +1319,19 @@ bool ConnectionsManager::processRequestResult(Request *request, std::unique_ptr<
                             waitTime = 2;
                         }
                         discardResponse = false;
+                    }
+                    const bool fileFloodWait =
+                        (request->connectionType & 0xffff) == ConnectionTypeDownload && !request->isCancelRequest() &&
+                        (error->error_message.compare(0, floodWait.size(), floodWait) == 0 ||
+                         error->error_message.compare(0, premiumFloodWait.size(), premiumFloodWait) == 0);
+                    if (fileFloodWait) {
+                        if (getDownloadSize(request) != 0) {
+                            downloadFloodPacers[datacenter->getDatacenterId()].wait(getCurrentTimeMonotonicMillis(), waitTime);
+                        }
+#ifdef ANDROID
+                        __android_log_print(ANDROID_LOG_INFO, "NekoDownload", "download_wait dc=%u seconds=%d premium=%d",
+                            static_cast<unsigned>(datacenter->getDatacenterId()), waitTime, isPremiumFloodWait);
+#endif
                     }
                     request->premiumFloodWait = isPremiumFloodWait;
                     request->failedByFloodWait = waitTime;
@@ -2606,6 +2630,29 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
 
     int64_t currentTimeMillis = getCurrentTimeMonotonicMillis();
     auto currentTime = (int32_t) (currentTimeMillis / 1000);
+    nextDownloadPacingWake = 0;
+    auto canDispatchDownload = [&](Request *request, uint32_t dcId) {
+        if ((request->connectionType & 0xffff) != ConnectionTypeDownload || getDownloadSize(request) == 0) {
+            return true;
+        }
+        auto it = downloadFloodPacers.find(dcId);
+        if (it == downloadFloodPacers.end() || currentTimeMillis >= it->second.nextAt) {
+            return true;
+        }
+        if (nextDownloadPacingWake == 0 || it->second.nextAt < nextDownloadPacingWake) {
+            nextDownloadPacingWake = it->second.nextAt;
+        }
+        return false;
+    };
+    auto didDispatchDownload = [&](Request *request, uint32_t dcId) {
+        if ((request->connectionType & 0xffff) != ConnectionTypeDownload || getDownloadSize(request) == 0) {
+            return;
+        }
+        auto it = downloadFloodPacers.find(dcId);
+        if (it != downloadFloodPacers.end() && !it->second.sent(currentTimeMillis)) {
+            downloadFloodPacers.erase(it);
+        }
+    };
     uint32_t genericRunningRequestCount = 0;
     uint32_t uploadRunningRequestCount = 0;
     bool hasInvokeAfterMessage = false;
@@ -2769,6 +2816,10 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
                 }
             }
 
+            if (!canDispatchDownload(request, datacenterId)) {
+                iter++;
+                continue;
+            }
             if (request->connectionToken != 0 && request->connectionToken != connection->getConnectionToken()) {
                 request->lastResendTime = 0;
                 request->isResending = true;
@@ -2824,6 +2875,7 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
 
             request->connectionToken = connection->getConnectionToken();
             request->sentDatacenterId = requestDatacenter->getDatacenterId();
+            didDispatchDownload(request, datacenterId);
             switch (requestConnectionType) {
                 case ConnectionTypeGeneric:
                     addMessageToDatacenter(requestDatacenter->getDatacenterId(), networkMessage, genericMessagesToDatacenters);
@@ -3028,6 +3080,10 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
                 }
                 uint32_t bytes = getDownloadSize(request);
                 if (bytes != 0) {
+                    if (!canDispatchDownload(request, datacenterId)) {
+                        iter++;
+                        continue;
+                    }
                     if (!downloadBudget.acquire(datacenterId, (request->requestFlags & RequestFlagSmallDownload) != 0, bytes)) {
                         iter++;
                         continue;
@@ -3123,6 +3179,7 @@ void ConnectionsManager::processRequestQueue(uint32_t connectionTypes, uint32_t 
         if (!hasPendingRequestsForConnection(connection)) {
             connection->resetLastEventTime();
         }
+        didDispatchDownload(request, datacenterId);
         runningRequests.push_back(std::move(*iter));
 
         switch (request->connectionType & 0x0000ffff) {

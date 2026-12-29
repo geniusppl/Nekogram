@@ -9,6 +9,7 @@
 package org.telegram.messenger;
 
 import android.os.SystemClock;
+import android.util.AtomicFile;
 
 import org.telegram.messenger.utils.ImmutableByteArrayOutputStream;
 import org.telegram.tgnet.ConnectionsManager;
@@ -20,13 +21,16 @@ import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.Storage.CacheModel;
 
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
@@ -274,6 +278,82 @@ public class FileLoadOperation {
 
     private String ext;
     private RandomAccessFile fileOutputStream;
+    private static final int DOWNLOAD_SYNC_BYTES = 4 * 1024 * 1024;
+    private static final long DOWNLOAD_SYNC_MS = 1500;
+    private AtomicFile downloadCheckpoint;
+    private final DownloadBatchSync downloadBatchSync = new DownloadBatchSync();
+    private int unsyncedDownloadBytes;
+    private boolean downloadCheckpointSawCdn;
+    private final Runnable syncDownloadLater = () -> {
+        if (this.state != stateDownloading || this.fileOutputStream == null) {
+            return;
+        }
+        syncDownloadBatch();
+    };
+
+    private void loadDownloadCheckpoint() throws IOException {
+        if (!cacheFileTemp.exists()) {
+            downloadCheckpoint.delete();
+            return;
+        }
+        try (DataInputStream input = new DataInputStream(downloadCheckpoint.openRead())) {
+            int count = input.readInt();
+            if (count <= 0 || count > 262_144 || input.available() != count * 16) {
+                throw new IOException("Invalid download checkpoint size");
+            }
+            ArrayList<Range> missing = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                missing.add(new Range(input.readLong(), input.readLong()));
+            }
+            missing.sort(Comparator.comparingLong(range -> range.start));
+            long previousEnd = 0;
+            for (Range range : missing) {
+                if (range.start < previousEnd || range.end <= range.start || range.end > totalBytesCount) {
+                    throw new IOException("Invalid download checkpoint range");
+                }
+                previousEnd = range.end;
+            }
+            Range last = missing.get(missing.size() - 1);
+            long durableEnd = last.end == totalBytesCount ? last.start : totalBytesCount;
+            if (cacheFileTemp.length() < durableEnd || cacheFileTemp.length() > totalBytesCount) {
+                throw new IOException("Checkpoint does not match temporary file");
+            }
+            for (Range range : missing) {
+                notLoadedBytesRanges.add(new Range(range.start, range.end));
+                notRequestedBytesRanges.add(new Range(range.start, range.end));
+            }
+            return;
+        } catch (IOException invalidOrMissing) {
+            // A sparse temp's length is not evidence that all earlier chunks exist.
+            try (RandomAccessFile temp = new RandomAccessFile(cacheFileTemp, "rws")) {
+                temp.setLength(0);
+            }
+            downloadCheckpoint.delete();
+        }
+    }
+
+    private void syncDownloadBatch() {
+        if (downloadCheckpoint == null || unsyncedDownloadBytes == 0) {
+            return;
+        }
+        Utilities.stageQueue.cancelRunnable(syncDownloadLater);
+        unsyncedDownloadBytes = 0;
+        if (downloadCheckpointSawCdn || notLoadedBytesRanges.isEmpty()) {
+            return;
+        }
+        long[] missing = new long[notLoadedBytesRanges.size() * 2];
+        for (int i = 0; i < notLoadedBytesRanges.size(); i++) {
+            Range range = notLoadedBytesRanges.get(i);
+            missing[i * 2] = range.start;
+            missing[i * 2 + 1] = range.end;
+        }
+        downloadBatchSync.checkpoint(cacheFileTemp, downloadCheckpoint, missing, e -> Utilities.stageQueue.postRunnable(() -> {
+            FileLog.e(e, false);
+            if (state == stateDownloading) {
+                onFail(false, AndroidUtilities.isENOSPC(e) ? -1 : 0);
+            }
+        }));
+    }
     private RandomAccessFile fiv;
     private RandomAccessFile filePartsStream;
     private File storePath;
@@ -289,6 +369,28 @@ public class FileLoadOperation {
     private int currentType;
     public FilePathDatabase.PathData pathSaveData;
     private long startTime;
+    private static final long BENCHMARK_MIN_BYTES = 20_000_000L;
+    private long downloadBenchmarkStartMs = -1;
+    private boolean benchmarkReusedPreload;
+
+    private void recordDownloadBenchmark(int finishCode) {
+        if (finishCode != FINISH_CODE_DEFAULT || downloadBenchmarkStartMs < 0 || benchmarkReusedPreload ||
+                totalBytesCount < BENCHMARK_MIN_BYTES || downloadedBytes < totalBytesCount) {
+            return;
+        }
+        long elapsedMs = Math.max(1L, SystemClock.elapsedRealtime() - downloadBenchmarkStartMs);
+        downloadBenchmarkStartMs = -1;
+        double mbPerSecond = totalBytesCount / (elapsedMs * 1000.0);
+        DownloadBenchmarkHistory.Record record = new DownloadBenchmarkHistory.Record(
+                System.currentTimeMillis(), totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                DownloadBenchmarkHistory.append(new File(ApplicationLoader.getFilesDirFixed(), DownloadBenchmarkHistory.FILE_NAME), record);
+            } catch (IOException e) {
+                FileLog.e(e);
+            }
+        });
+    }
     private FileLoaderPriorityQueue priorityQueue;
 
     public interface FileLoadOperationDelegate {
@@ -1083,6 +1185,14 @@ public class FileLoadOperation {
 
 
         if (!finalFileExist) {
+            boolean batch = fileNameParts != null && totalBytesCount >= BENCHMARK_MIN_BYTES && notLoadedBytesRanges != null &&
+                    !isPreloadVideoOperation && preloadPrefixSize == 0 && !isStory && !isStream &&
+                    !ungzip && key == null && !encryptFile && webLocation == null;
+            if (batch) {
+                // A stock resume must never mistake a pre-checkpoint sparse file for a contiguous one.
+                fileNameTemp = "ab_" + fileNameTemp;
+                fileNameParts = "ab_" + fileNameParts;
+            }
             cacheFileTemp = new File(tempPath, fileNameTemp);
             if (ungzip) {
                 cacheFileGzipTemp = new File(tempPath, fileNameTemp + ".gz");
@@ -1206,23 +1316,35 @@ public class FileLoadOperation {
                 if (!cacheFileTemp.exists()) {
                     cacheFileParts.delete();
                 }
+                if (batch) {
+                    downloadCheckpoint = new AtomicFile(cacheFileParts);
+                    downloadCheckpointSawCdn = false;
+                }
                 try {
-                    filePartsStream = new RandomAccessFile(cacheFileParts, "rws");
-                    long len = filePartsStream.length();
-                    if (len % 8 == 4) {
-                        len -= 4;
-                        int count = filePartsStream.readInt();
-                        if (count <= len / 2) {
-                            for (int a = 0; a < count; a++) {
-                                long start = filePartsStream.readLong();
-                                long end = filePartsStream.readLong();
-                                notLoadedBytesRanges.add(new Range(start, end));
-                                notRequestedBytesRanges.add(new Range(start, end));
+                    if (batch) {
+                        loadDownloadCheckpoint();
+                    } else {
+                        filePartsStream = new RandomAccessFile(cacheFileParts, "rws");
+                        long len = filePartsStream.length();
+                        if (len % 8 == 4) {
+                            len -= 4;
+                            int count = filePartsStream.readInt();
+                            if (count <= len / 2) {
+                                for (int a = 0; a < count; a++) {
+                                    long start = filePartsStream.readLong();
+                                    long end = filePartsStream.readLong();
+                                    notLoadedBytesRanges.add(new Range(start, end));
+                                    notRequestedBytesRanges.add(new Range(start, end));
+                                }
                             }
                         }
                     }
                 } catch (Exception e) {
                     FileLog.e(e, !AndroidUtilities.isFilNotFoundException(e));
+                    if (batch) {
+                        onFail(true, AndroidUtilities.isENOSPC(e) ? -1 : 0);
+                        return false;
+                    }
                 }
             }
 
@@ -1300,7 +1422,7 @@ public class FileLoadOperation {
             }
             updateProgress();
             try {
-                fileOutputStream = new RandomAccessFile(cacheFileTemp, "rws");
+                fileOutputStream = new RandomAccessFile(cacheFileTemp, downloadCheckpoint != null ? "rw" : "rws");
                 if (downloadedBytes != 0) {
                     fileOutputStream.seek(downloadedBytes);
                 }
@@ -1321,6 +1443,10 @@ public class FileLoadOperation {
                 onFail(true, 0);
                 return false;
             }
+            // Only a fresh full download is a comparable measurement.
+            downloadBenchmarkStartMs = !isPreloadVideoOperation && preloadPrefixSize == 0 && downloadedBytes == 0 &&
+                    totalBytesCount >= BENCHMARK_MIN_BYTES ? SystemClock.elapsedRealtime() : -1;
+            benchmarkReusedPreload = false;
             started = true;
             Utilities.stageQueue.postRunnable(() -> {
                 boolean videoPreloaded = isPreloadVideoOperation && preloaded[0];
@@ -1449,7 +1575,10 @@ public class FileLoadOperation {
             }
             if (cacheFileParts != null) {
                 try {
-                    if (!cacheFileParts.delete()) {
+                    if (downloadCheckpoint != null) {
+                        downloadBatchSync.invalidate();
+                        downloadCheckpoint.delete();
+                    } else if (!cacheFileParts.delete()) {
                         cacheFileParts.deleteOnExit();
                     }
                 } catch (Exception e) {
@@ -1525,6 +1654,11 @@ public class FileLoadOperation {
     }
 
     private void cleanup() {
+        if (downloadCheckpoint != null) {
+            Utilities.stageQueue.cancelRunnable(syncDownloadLater);
+            downloadBatchSync.invalidate();
+            unsyncedDownloadBytes = 0;
+        }
         try {
             if (fileOutputStream != null) {
                 try {
@@ -1614,6 +1748,11 @@ public class FileLoadOperation {
         if (state != stateDownloading && state != stateCancelling) {
             return;
         }
+        if (downloadCheckpoint != null && unsyncedDownloadBytes != 0) {
+            // The tail is flushed in the background; completion does not wait for it.
+            unsyncedDownloadBytes = 0;
+            DownloadBatchSync.flushFinished(cacheFileTemp);
+        }
         state = stateFinished;
         notifyStreamListeners();
         cleanup();
@@ -1639,13 +1778,16 @@ public class FileLoadOperation {
         } else {
             final File cacheIvTempFinal = cacheIvTemp;
             final File cacheFilePartsFinal = cacheFileParts;
+            final AtomicFile checkpointFinal = downloadCheckpoint;
             final File cacheFilePreloadFinal = cacheFilePreload;
             final File cacheFileTempFinal = cacheFileTemp;
             filesQueue.postRunnable(() -> {
                 if (cacheIvTempFinal != null) {
                     cacheIvTempFinal.delete();
                 }
-                if (cacheFilePartsFinal != null) {
+                if (checkpointFinal != null) {
+                    checkpointFinal.delete();
+                } else if (cacheFilePartsFinal != null) {
                     cacheFilePartsFinal.delete();
                 }
                 if (cacheFilePreloadFinal != null) {
@@ -1764,6 +1906,7 @@ public class FileLoadOperation {
                             }
                         }
                     }
+                    recordDownloadBenchmark(finishCode);
                     delegate.didFinishLoadingFile(FileLoadOperation.this, cacheFileFinal);
                 });
             });
@@ -2017,8 +2160,24 @@ public class FileLoadOperation {
                         }
                     }
                     FileChannel channel = fileOutputStream.getChannel();
-                    channel.write(bytes.buffer);
-                    addPart(notLoadedBytesRanges, requestInfo.offset, requestInfo.offset + currentBytesSize, true);
+                    if (downloadCheckpoint == null) {
+                        channel.write(bytes.buffer);
+                        addPart(notLoadedBytesRanges, requestInfo.offset, requestInfo.offset + currentBytesSize, true);
+                    } else {
+                        while (bytes.buffer.hasRemaining()) {
+                            if (channel.write(bytes.buffer) <= 0) {
+                                throw new IOException("Short download write");
+                            }
+                        }
+                        addPart(notLoadedBytesRanges, requestInfo.offset, requestInfo.offset + currentBytesSize, false);
+                        boolean clean = unsyncedDownloadBytes == 0;
+                        unsyncedDownloadBytes += currentBytesSize;
+                        if (unsyncedDownloadBytes >= DOWNLOAD_SYNC_BYTES) {
+                            syncDownloadBatch();
+                        } else if (clean) {
+                            Utilities.stageQueue.postRunnable(syncDownloadLater, DOWNLOAD_SYNC_MS);
+                        }
+                    }
                     if (BuildVars.LOGS_ENABLED && FULL_LOGS) {
                         FileLog.d(fileName + " add part " + requestInfo.offset + " " + (requestInfo.offset + currentBytesSize));
                         FileLog.d(fileName + " notLoadedBytesRanges=" + notLoadedBytesRanges);
@@ -2515,6 +2674,7 @@ public class FileLoadOperation {
                         preloadStream.getChannel().read(buffer.buffer);
                         buffer.buffer.position(0);
                         requestInfo.response.bytes = buffer;
+                        benchmarkReusedPreload = true;
                         Utilities.stageQueue.postRunnable(() -> {
                             processRequestResult(requestInfo, null);
                             requestInfo.response.freeResources();
@@ -2634,6 +2794,8 @@ public class FileLoadOperation {
                         processRequestResult(requestInfo, error);
                     } else {
                         isCdn = true;
+                        // Do not commit a new resume point for partially verified CDN ranges.
+                        downloadCheckpointSawCdn = true;
                         if (notCheckedCdnRanges == null) {
                             notCheckedCdnRanges = new ArrayList<>();
                             notCheckedCdnRanges.add(new Range(0, maxCdnParts));

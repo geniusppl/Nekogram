@@ -17,6 +17,7 @@
 #include <atomic>
 #include <unordered_set>
 #include "Defines.h"
+#include "DownloadFloodPacer.h"
 #include "mtproto_engine/mtproto_engine.h"
 
 #ifdef ANDROID
@@ -295,6 +296,8 @@ private:
     int64_t currentUserId = 0;
     bool currentUserPremium = false;
     uint32_t downloadBudgetOverride = 0;
+    std::map<uint32_t, DownloadFloodPacer> downloadFloodPacers;
+    int64_t nextDownloadPacingWake = 0;
     bool registeredForInternalPush = false;
     bool pushConnectionEnabled = true;
     int32_t currentPerformanceClass = -1;

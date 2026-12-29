@@ -52,6 +52,7 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
     private final int passcodeRow = rowId++;
     private final int experimentRow = rowId++;
     private final int accessibilityRow = rowId++;
+    private final int downloadHistoryRow = rowId++;
 
     private final int channelRow = rowId++;
     private final int websiteRow = rowId++;
@@ -165,6 +166,7 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
             items.add(UItem.asButton(passcodeRow, R.drawable.msg_secret, LocaleController.getString(R.string.PasscodeNeko)).slug("passcode"));
         }
         items.add(UItem.asButton(experimentRow, R.drawable.msg_fave, LocaleController.getString(R.string.NotificationsOther)).slug("experiment"));
+        items.add(UItem.asButton(downloadHistoryRow, R.drawable.msg_download, LocaleController.getString(R.string.DownloadHistory)).slug("downloadHistory"));
         if (BuildConfig.DEBUG || AndroidUtilities.isAccessibilityTouchExplorationEnabled()) {
             items.add(UItem.asButton(accessibilityRow, LocaleController.getString(R.string.AccessibilitySettings)).slug("accessibility"));
         }
@@ -207,6 +209,8 @@ public class NekoSettingsActivity extends BaseNekoSettingsActivity {
             presentFragment(new NekoPasscodeSettingsActivity());
         } else if (id == experimentRow) {
             presentFragment(new NekoExperimentalSettingsActivity());
+        } else if (id == downloadHistoryRow) {
+            presentFragment(new NekoDownloadHistoryActivity());
         } else if (id == accessibilityRow) {
             presentFragment(new AccessibilitySettingsActivity());
         } else if (id == channelRow) {

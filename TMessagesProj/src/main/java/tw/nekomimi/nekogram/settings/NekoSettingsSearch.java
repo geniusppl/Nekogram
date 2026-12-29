@@ -105,6 +105,9 @@ public class NekoSettingsSearch {
                     () -> host.presentFragment(new NekoPasscodeSettingsActivity())));
         }
 
+        list.add(new SearchResult(guid("downloadHistory"), LocaleController.getString(R.string.DownloadHistory), R.drawable.msg_download,
+                () -> host.presentFragment(new NekoDownloadHistoryActivity())));
+
         var channel = "@" + LocaleController.getString(R.string.OfficialChannelUsername);
         list.add(new SearchResult(guid("channel"), LocaleController.getString(R.string.OfficialChannel), channel, R.drawable.msg2_help,
                 () -> host.getMessagesController().openByUserName(LocaleController.getString(R.string.OfficialChannelUsername), host, 1)));
