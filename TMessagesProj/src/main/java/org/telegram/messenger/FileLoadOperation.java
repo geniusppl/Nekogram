@@ -24,6 +24,7 @@ import org.telegram.ui.Storage.CacheModel;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.util.ArrayList;
@@ -307,6 +308,15 @@ public class FileLoadOperation {
         Log.i("NekoDownloadAB", String.format(Locale.ROOT,
                 "bytes=%d elapsed_ms=%d MB/s=%.2f premium_wait=%b",
                 totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait));
+        DownloadBenchmarkHistory.Record record = new DownloadBenchmarkHistory.Record(
+                System.currentTimeMillis(), totalBytesCount, elapsedMs, mbPerSecond, caughtPremiumFloodWait);
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                DownloadBenchmarkHistory.append(new File(ApplicationLoader.getFilesDirFixed(), DownloadBenchmarkHistory.FILE_NAME), record);
+            } catch (IOException e) {
+                FileLog.e(e);
+            }
+        });
         String text = String.format(Locale.ROOT, "下载完成：%.2f MB/s · %.1f 秒%s",
                 mbPerSecond, elapsedMs / 1000.0, caughtPremiumFloodWait ? " · 会员限流" : "");
         AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext, text, Toast.LENGTH_LONG).show());
