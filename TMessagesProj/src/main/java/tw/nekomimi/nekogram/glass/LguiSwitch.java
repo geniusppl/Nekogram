@@ -20,6 +20,12 @@ public final class LguiSwitch {
                 new float[]{0, .37f, .70f, 1}, Shader.TileMode.CLAMP);
         static final LinearGradient SHADOW = new LinearGradient(0, .30f, 0, 1.12f,
                 0x00000000, 0x8c000000, Shader.TileMode.CLAMP);
+        static final LinearGradient HQ_EDGE = new LinearGradient(0, -1, 0, 1,
+                new int[]{0xebffffff, 0x4c000000, 0xcdffffff},
+                new float[]{0, .5f, 1}, Shader.TileMode.CLAMP);
+        static final LinearGradient HQ_LENS = new LinearGradient(0, -1, 0, 1,
+                new int[]{0x48ffffff, 0x0affffff, 0x31ffffff},
+                new float[]{0, .50f, 1}, Shader.TileMode.CLAMP);
         static final LinearGradient LENS = new LinearGradient(0, -1, 0, 1,
                 new int[]{0x4affffff, 0x0cffffff, 0x0b5685ac, 0x52c9e7ff},
                 new float[]{0, .32f, .65f, 1}, Shader.TileMode.CLAMP);
@@ -75,13 +81,14 @@ public final class LguiSwitch {
             canvas.drawRoundRect(-ASPECT + .08f, -.92f, ASPECT - .08f, .92f, .92f, .92f, paint);
         }
         if (press > 0) {
-            paint.setShader(Brushes.LENS);
+            final boolean hq = NekoGlass.isGlassHq();
+            paint.setShader(hq ? Brushes.HQ_LENS : Brushes.LENS);
             paint.setAlpha(Math.round(255 * press));
             canvas.drawRoundRect(-ASPECT, -1, ASPECT, 1, 1, 1, paint);
             // Inset stroke so the AA coverage stays inside the capsule silhouette.
-            paint.setShader(Brushes.EDGE);
+            paint.setShader(hq ? Brushes.HQ_EDGE : Brushes.EDGE);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(.105f);
+            paint.setStrokeWidth(hq ? Math.min(.105f, 1f / Math.max(hy, 1f)) : .105f);
             canvas.drawRoundRect(-ASPECT + .055f, -.945f, ASPECT - .055f, .945f, .945f, .945f, paint);
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(null);

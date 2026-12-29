@@ -55,7 +55,7 @@ public class LiquidGlassEffect {
         this.node = node;
         // Nekogram: the Liquid Glass master switch swaps in the KunBox-like optics shader
         neko = tw.nekomimi.nekogram.glass.NekoGlass.isActive();
-        final boolean lguiStyle = neko && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle();
+        final boolean lguiStyle = neko && tw.nekomimi.nekogram.glass.NekoGlass.usesAdvancedGlass();
         final RuntimeShader lguiShader = lguiStyle && lguiBar ? tw.nekomimi.nekogram.glass.LguiGlass.create() : null;
         lgui = lguiShader != null;
         lguiLens = lgui ? new tw.nekomimi.nekogram.glass.LguiGlass.Lens() : null;

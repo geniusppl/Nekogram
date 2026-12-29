@@ -23,22 +23,31 @@ public final class GlassMenuMotion {
     private final GlassPopupGooey.Spring alongSize = new GlassPopupGooey.Spring();
     private final GlassPopupGooey.Spring crossEdge = new GlassPopupGooey.Spring();
     private final GlassPopupGooey.Spring crossSize = new GlassPopupGooey.Spring();
+    private final GlassPopupGooey.Spring zoom = new GlassPopupGooey.Spring();
+    private final GlassPopupGooey.Spring blur = new GlassPopupGooey.Spring();
+    private final GlassPopupGooey.Spring melt = new GlassPopupGooey.Spring();
+    private boolean openingLast;
+    private float age, zoomStart = 1.65f;
     public float listAlpha;
     public boolean alongY, forward;
     public float radius;
 
     public static boolean enabled() {
         return Build.VERSION.SDK_INT >= 33 && ValueAnimator.areAnimatorsEnabled()
-                && NekoGlass.isLguiStyle() && LguiDebug.menuFlowOn();
+                && NekoGlass.usesAdvancedGlass() && LguiDebug.menuFlowOn();
     }
 
     public void reset(boolean open) {
+        openingLast = open;
+        age = 0;
+        zoom.x = blur.x = melt.x = zoom.v = blur.v = melt.v = 0;
         pace.x = alongEdge.x = alongSize.x = crossEdge.x = crossSize.x = listAlpha = open ? 1f : 0f;
         pace.v = alongEdge.v = alongSize.v = crossEdge.v = crossSize.v = 0f;
     }
 
     /** Retarget without resetting velocities, including when dismissed half way through the throw. */
     public boolean step(boolean opening, float dt) {
+        if (NekoGlass.isGlassHq()) return stepHq(opening, dt);
         final float goal = opening ? 1f : 0f;
         final float closeOmega = TAU / .56f, closeZeta = .90f;
         boolean moving = stepSpring(pace, goal, opening ? TAU / .94f : closeOmega, opening ? .82f : closeZeta, dt);
@@ -61,6 +70,42 @@ public final class GlassMenuMotion {
         return moving;
     }
 
+    /** Glass HQ controls/morph.ts timing on the existing Android popup and its content. */
+    private boolean stepHq(boolean opening, float dt) {
+        if (opening != openingLast) {
+            openingLast = opening;
+            age = 0;
+        }
+        age += dt;
+        final float goal = opening ? 1f : 0f;
+        final float omega = TAU / (opening ? .35f : .49f), damping = opening ? .75f : .8f;
+        boolean moving = stepSpring(pace, goal, omega, damping, dt);
+        moving |= stepSpring(alongEdge, goal, omega, damping, dt);
+        moving |= stepSpring(crossEdge, goal, omega, damping, dt);
+        moving |= stepSpring(alongSize, goal, omega, damping, dt);
+        moving |= stepSpring(crossSize, goal, omega, damping, dt);
+        final boolean emerge = opening && age >= .07f;
+        moving |= stepSpring(zoom, emerge ? 0f : 1f, TAU / (emerge ? .315f : .21f), emerge ? .8f : 1, dt);
+        moving |= stepSpring(blur, emerge ? 0f : 1f, TAU / (emerge ? .315f : .21f), emerge ? .8f : 1, dt);
+        final boolean attached = age < (opening ? .21f : .07f);
+        moving |= stepSpring(melt, attached ? 1f : 0f, TAU / (attached ? .07f : .42f), 1f, dt);
+        listAlpha = opening ? smooth(.12f, .67f, progress()) : smooth(.66f, .97f, progress());
+        if ((!opening && progress() < .006f || opening && progress() > .994f)
+                && Math.abs(pace.v) < .07f && (!opening || melt.x < .005f && zoom.x < .005f && blur.x < .005f)) {
+            reset(opening);
+            return false;
+        }
+        return moving;
+    }
+
+    public float meltDp(float anchorHeightDp) {
+        return NekoGlass.isGlassHq() ? 20f * clamp(anchorHeightDp / 64f) * clamp(melt.x) : 0f;
+    }
+
+    public float contentBlurDp() {
+        return NekoGlass.isGlassHq() ? 4f * clamp(blur.x) : 8f * (1f - listAlpha);
+    }
+
     private boolean movingShape() {
         return !nearRest(alongEdge) || !nearRest(alongSize) || !nearRest(crossEdge) || !nearRest(crossSize);
     }
@@ -70,9 +115,12 @@ public final class GlassMenuMotion {
     }
 
     public float progress() { return clamp(pace.x); }
-    public float iconAlpha() { return 1f - smooth(.01f, .12f, progress()); }
+    public float iconAlpha() {
+        return 1f - smooth(.01f, NekoGlass.isGlassHq() ? .38f : .12f, progress());
+    }
     public float frost() { return smooth(0f, .30f, progress()); }
     public float listZoom() {
+        if (NekoGlass.isGlassHq()) return lerp(1f, zoomStart, clamp(zoom.x));
         final float far = clamp((progress() - .45f) / .55f);
         return 1f + .22f * (1f - far) * (float) Math.sqrt(1f - far);
     }
@@ -88,6 +136,12 @@ public final class GlassMenuMotion {
         axis(start.centerY(), start.height() / 2f, dy, end.height() / 2f,
                 alongY ? alongEdge.x : crossEdge.x, alongY ? alongSize.x : crossSize.x, out, false);
         final float half = Math.min(out.width(), out.height()) / 2f;
+        if (NekoGlass.isGlassHq()) {
+            zoomStart = lerp(1.65f, 1.2f, clamp((end.height() / org.telegram.messenger.AndroidUtilities.density - 215f) / 305f));
+            radius = Math.min(half, lerp(Math.min(start.width(), start.height()) / 2f,
+                    panelRadius, smooth(.13f, .79f, progress())));
+            return;
+        }
         final float own = lerp(Math.min(start.width(), start.height()) / 2f, Math.min(panelRadius, half), progress());
         radius = Math.min(half, lerp(half, own, smooth(.55f, .85f, progress())));
     }

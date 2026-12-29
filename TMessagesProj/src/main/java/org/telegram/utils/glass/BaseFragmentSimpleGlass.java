@@ -322,7 +322,7 @@ public class BaseFragmentSimpleGlass {
 
     private void invalidate(int flags) {
         if (flags == GlassEngine.FLAG_INVALIDATED_OTHER && Build.VERSION.SDK_INT >= 33
-                && tw.nekomimi.nekogram.glass.NekoGlass.isActive() && tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                && tw.nekomimi.nekogram.glass.NekoGlass.isActive() && tw.nekomimi.nekogram.glass.NekoGlass.usesAdvancedGlass()) {
             lguiOtherAt = android.os.SystemClock.uptimeMillis();
             if (!lguiOtherPosted) {
                 lguiOtherPosted = true;

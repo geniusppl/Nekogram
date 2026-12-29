@@ -859,7 +859,7 @@ public class SimpleActionBarMenuOverlay extends FrameLayout {
             ? (opened ? smooth(0.15f, 0.6f, m) : smooth(0.6f, 1f, m))
             : (opened ? (textPill ? smooth(0.4f, 0.85f, cm) : smooth(0.25f, 0.75f, cm)) : smooth(0.5f, 0.95f, cm));
         if (growMenu) {
-            menuSoft.set(content, ca > .004f ? 8f * (1f - ca) : 0f);
+            menuSoft.set(content, ca > .004f ? glassMenu.contentBlurDp() : 0f);
             if (ca > .004f) {
                 saveFaded(canvas, shapeRect.left, shapeRect.top, shapeRect.right, shapeRect.bottom, ca);
                 final float zoom = glassMenu.listZoom();

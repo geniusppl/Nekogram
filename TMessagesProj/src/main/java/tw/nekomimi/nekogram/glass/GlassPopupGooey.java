@@ -280,7 +280,7 @@ public final class GlassPopupGooey {
             return false;
         }
         // the motion follows its own switch only; which glass it wears follows the M3 menu switch (drawGlass)
-        if (!NekoGlass.isLguiStyle() || !LguiDebug.menuFlowOn() || broken) {
+        if (!NekoGlass.usesAdvancedGlass() || !LguiDebug.menuFlowOn() || broken) {
             return false;
         }
         final View root = anchor.getRootView();
@@ -600,7 +600,8 @@ public final class GlassPopupGooey {
         growClip.offset(-layoutX, -layoutY);
         layout.setNekoMenuFrame(growClip, blobR, grow.listAlpha, grow.listZoom(),
                 (grow.alongY ? c.centerX() : grow.forward ? c.left : c.right) - layoutX,
-                (grow.alongY ? grow.forward ? c.top : c.bottom : c.centerY()) - layoutY);
+                (grow.alongY ? grow.forward ? c.top : c.bottom : c.centerY()) - layoutY,
+                grow.contentBlurDp());
         if (growIcon != null) {
             final float alpha = grow.iconAlpha();
             growIcon.setAlpha(growIconAlpha * alpha);
@@ -970,8 +971,12 @@ public final class GlassPopupGooey {
     private boolean drawM3(Canvas canvas) {
         final float cover = clamp(bridge.x);
         if (grow != null) {
+            final float d = AndroidUtilities.density;
+            final float melt = grow.meltDp(a.height() / d) * d;
+            final float bridge = melt > .05f ? 1f : 0f;
             return m3Glass.draw(canvas, area, blobCx, blobCy, blobHx, blobHy, blobR,
-                    blobCx, blobCy, blobHx, blobHy, 0f, 0f, 0f, 0f, 0f,
+                    a.centerX(), a.centerY(), a.width() / 2f, a.height() / 2f,
+                    melt, bridge * grow.iconAlpha(), 0f, 0f, 0f,
                     panel.snapshot, rootLoc[0], rootLoc[1], panel.color | 0xFF000000, grow.frost());
         }
         return m3Glass.draw(canvas, area, blobCx, blobCy, Math.max(blobHx, 0.5f), Math.max(blobHy, 0.5f), blobR,

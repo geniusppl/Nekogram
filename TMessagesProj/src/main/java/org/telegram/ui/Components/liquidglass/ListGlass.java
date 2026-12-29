@@ -48,13 +48,13 @@ public final class ListGlass {
         private final Rect src = new Rect();
         private Bitmap bitmap;
         private int width, margin, cap;
-        private boolean bakedDark;
+        private boolean bakedDark, bakedHq;
 
         void draw(Canvas canvas, RectF rect, float radius, float topRadius, float bottomRadius,
                   boolean dark, float alpha) {
             final int w = Math.round(rect.width());
             if (w <= 0 || rect.height() <= 0 || alpha <= .01f) return;
-            if (bitmap == null || w != width || dark != bakedDark) bake(w, radius, dark);
+            if (bitmap == null || w != width || dark != bakedDark || bakedHq != NekoGlass.isGlassHq()) bake(w, radius, dark);
             final float a = Math.min(1, alpha);
             body.set(rect);
             canvas.save();
@@ -93,6 +93,7 @@ public final class ListGlass {
             final float d = AndroidUtilities.density;
             width = w;
             bakedDark = dark;
+            bakedHq = NekoGlass.isGlassHq();
             margin = (int) Math.ceil(10 * d);
             cap = (int) Math.ceil(radius + 5 * d);
             final int h = 2 * cap + 2;

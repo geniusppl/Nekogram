@@ -148,7 +148,7 @@ public final class GlassPopup {
                 }
             }
 
-            if (NekoGlass.isLguiStyle() && blurShader != null && blur != null && !blur.isRecycled() && host != null
+            if (NekoGlass.usesAdvancedGlass() && blurShader != null && blur != null && !blur.isRecycled() && host != null
                     && drawLgui(canvas, b, r, base, a)) {
                 return;
             }
@@ -326,7 +326,7 @@ public final class GlassPopup {
                 }
                 view.setPivotX(loc[0] + w / 2f > screenW / 2f ? w : 0);
                 view.setPivotY(fromBottom ? h : 0);
-                if (NekoGlass.isLguiStyle()) {
+                if (NekoGlass.usesAdvancedGlass()) {
                     // engine.ts MENU: along the way to the menu the leading edge (reach 0.43 s, bounce 0.47),
                     // across it reachAcross (0.54 s, bounce 0.28).
                     spring(view, DynamicAnimation.SCALE_Y, JELLY_FROM, MENU_REACH, MENU_REACH_BOUNCE);
@@ -434,7 +434,7 @@ public final class GlassPopup {
         }
         final float r = Math.min(rect.width(), rect.height()) / 2f;
         final boolean dark = Theme.isCurrentThemeDark();
-        if (NekoGlass.isLguiStyle() && drawLguiFab(canvas, rect, r, fillColor, fillAlpha, pressed, shadow)) {
+        if (NekoGlass.usesAdvancedGlass() && drawLguiFab(canvas, rect, r, fillColor, fillAlpha, pressed, shadow)) {
             return;
         }
         if (shadow) {

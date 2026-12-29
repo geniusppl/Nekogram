@@ -20,6 +20,7 @@ import org.telegram.messenger.LiteMode;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 
 import tw.nekomimi.nekogram.glass.LguiDebug;
+import tw.nekomimi.nekogram.glass.NekoGlass;
 
 /** Per-view glass renderer. Owns the snapshot; never draws the window or reads GPU pixels. */
 public final class TabGlass {
@@ -128,6 +129,10 @@ public final class TabGlass {
         boolean next = attached && enabled && !failed && Build.VERSION.SDK_INT >= 33
                 && owner.isHardwareAccelerated() && LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS)
                 && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR);
+        if (next && renderer != null && renderer.hq != NekoGlass.isGlassHq()) {
+            stop();
+            active = false;
+        }
         if (next && renderer == null) {
             try {
                 renderer = new Renderer(density, bottom);
@@ -532,11 +537,15 @@ public final class TabGlass {
     @TargetApi(33)
     private static final class Renderer {
         final RuntimeShader track, lens;
+        final boolean hq;
         final Paint trackPaint = new Paint(), lensPaint = new Paint();
 
         Renderer(float density, boolean bottom) {
-            track = new RuntimeShader(bottom ? BarShaders.TRACK : BarShaders.FOLDER_TRACK);
-            lens = new RuntimeShader(bottom ? BarShaders.LENS : BarShaders.FOLDER_LENS);
+            hq = NekoGlass.isGlassHq();
+            track = new RuntimeShader(bottom ? (hq ? BarShaders.HQ_TRACK : BarShaders.TRACK)
+                    : (hq ? BarShaders.HQ_FOLDER_TRACK : BarShaders.FOLDER_TRACK));
+            lens = new RuntimeShader(bottom ? (hq ? BarShaders.HQ_LENS : BarShaders.LENS)
+                    : (hq ? BarShaders.HQ_FOLDER_LENS : BarShaders.FOLDER_LENS));
             LguiDebug.shNew += 2;
             track.setFloatUniform("density", density);
             lens.setFloatUniform("density", density);

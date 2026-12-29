@@ -35,7 +35,7 @@ public final class LguiWarm {
             return;
         }
         try {
-            if (!NekoGlass.isActive() || !NekoGlass.isLguiStyle()) {
+            if (!NekoGlass.isActive() || !NekoGlass.usesAdvancedGlass()) {
                 return;
             }
         } catch (Throwable e) {

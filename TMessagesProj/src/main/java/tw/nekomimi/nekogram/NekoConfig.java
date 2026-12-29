@@ -141,9 +141,10 @@ public class NekoConfig {
     public static boolean liquidGlass = false;
     public static int glassCardRadius = 24;
     public static int glassTransparency = 50;
-    /** Liquid glass look: {@link #GLASS_STYLE_LGUI} (Liquid Glass UI, default) or {@link #GLASS_STYLE_FLCLASH}. */
+    /** Persisted glass styles. Keep the existing IDs for exported preferences. */
     public static final int GLASS_STYLE_LGUI = 0;
     public static final int GLASS_STYLE_FLCLASH = 1;
+    public static final int GLASS_STYLE_HQ = 2;
     public static int glassStyle = GLASS_STYLE_LGUI;
     public static boolean tryToOpenAllLinksInIV = false;
     public static boolean unmuteVideosWithVolumeButtons = true;

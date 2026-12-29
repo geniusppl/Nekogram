@@ -104,7 +104,7 @@ public class JellyGlassIndicator {
      */
     public JellyGlassIndicator(View host, boolean segmented) {
         this.host = host;
-        this.lgui = NekoGlass.isLguiStyle();
+        this.lgui = NekoGlass.usesAdvancedGlass();
         this.segmented = lgui && segmented;
     }
 

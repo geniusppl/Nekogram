@@ -1454,7 +1454,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
 
         private boolean softOn() {
             if (softBackdrop == null || softFailed || Build.VERSION.SDK_INT < 33
-                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.usesAdvancedGlass()) {
                 return false;
             }
             return softIsBar ? tw.nekomimi.nekogram.glass.LguiDebug.barCheapOn() : tw.nekomimi.nekogram.glass.LguiDebug.tabCheapOn();
@@ -1998,7 +1998,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             lastRecordCheap = false;
             if (Build.VERSION.SDK_INT < 33 || !rawRegionSampling || !(source instanceof org.telegram.utils.glass.source.GlassSourceRenderNode)
                 || !tw.nekomimi.nekogram.glass.LguiDebug.barCheapOn() || !pc.isHardwareAccelerated()
-                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.isLguiStyle()) {
+                || !tw.nekomimi.nekogram.glass.NekoGlass.isActive() || !tw.nekomimi.nekogram.glass.NekoGlass.usesAdvancedGlass()) {
                 return false;
             }
             final org.telegram.utils.glass.source.GlassSourceRenderNode.RawRegion rr = ((org.telegram.utils.glass.source.GlassSourceRenderNode) source).getRawRegion();

@@ -352,6 +352,7 @@
     <!-- Accessibility -->
     <string name="AccessibilitySettings">无障碍设置</string>
     <string name="LiquidGlass">液态玻璃</string>
+    <string name="GlassStyleHq">Glass HQ</string>
     <string name="LiquidGlassInfo">为标题栏、标签栏、菜单、弹窗和消息气泡加入透镜折射、模糊与高光，会更耗 GPU</string>
     <string name="LiquidGlassRequires13">需要 Android 13+</string>
     <string name="GlassCardRadius">聊天卡片圆角</string>

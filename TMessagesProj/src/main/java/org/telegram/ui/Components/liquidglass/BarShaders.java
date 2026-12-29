@@ -207,5 +207,95 @@ final class BarShaders {
     static final String FOLDER_TRACK = COMMON + FOLDER_FIELD + GROUND + TRACK_BODY;
     static final String FOLDER_LENS = COMMON + FOLDER_FIELD + GROUND + LENS_INPUTS + FOLDER_LENS_LIGHT + LENS_BODY;
 
+    private static final String HQ_SAMPLE = """
+        float3 hqSample(float2 p,float radius) {
+            float2 at=p*density*world.xy+world.zw;
+            float3 c=float3(image.eval(at).rgb);
+            return radius>0.0 ? mix(c,float3(mip.eval(at).rgb),hqUnit(radius/8.0)) : c;
+        }
+        float3 hqBarGround(float2 p,float3 f,float2 q,float2 h) {
+            float3 c=hqFace(p/density,f,q,h,0.0);
+            if (glow.w>0.0) {
+                float2 offset=(p-glow.xy)/max(glow.z,1.0);
+                float y=luma(c);
+                float3 lit=(y+1.5*(c-y))*mix(1.67,4.0,dark);
+                c=mix(c,clamp(lit,0.0,1.0),hqUnit(glow.w)*0.393*exp(-1.2*dot(offset,offset)));
+            }
+            return c;
+        }
+        """;
+    private static final String HQ_TRACK_BODY = """
+        half4 main(float2 p) {
+            float2 h=trackBox.zw/density;
+            float side=2.0*min(h.x,h.y);
+            float2 q=(p-trackBox.xy)/density;
+            float3 f=trackField(q,h);
+            float a=hqCover(f.z);
+            float shade=trackShadow(q,h);
+            float3 c=float3(0);
+            if (a>0.0) {
+                c=hqBarGround(p,f,q,h);
+                float d=trackField(q-float2(0,8),h).z/5.0;
+                c*=1.0-0.06*hqUnit(hqFall(d*0.70710678)-hqFall((d+0.8)*0.70710678));
+                c=hqLight(c,f,side,0.0,1.0);
+            }
+            float hair=hqUnit(hqHair(f.z,f.x,0.0))*(1.0-a);
+            float3 rim=hair>0.0 ? hqSample(p/density,0.0)*(1.0-0.35*hair) : float3(0);
+            return half4(half3(c*a+rim*hair),half(a+hair+shade*(1.0-a-hair)));
+        }
+        """;
+    private static final String HQ_LENS_GROUND = """
+        // Do not evaluate a complete regular panel for each of the seven spectral taps.
+        // The existing cached blur plus regular tone approximate the bar behind the lens.
+        float3 ground(float2 p) {
+            float2 at=p*world.xy+world.zw;
+            float3 c=float3(image.eval(at).rgb);
+            float2 h=trackBox.zw/density;
+            float3 f=trackField((p-trackBox.xy)/density,h);
+            float a=hqCover(f.z);
+            if (a<=0.0) return c;
+            float3 back=mix(c,float3(mip.eval(at).rgb),0.5);
+            float3 t=hqTone(hqMaxLuma(back,mix(0.94,0.6,dark)),mix(1.03,1.125,dark),
+                mix(0.4,0.125,dark),mix(1.2,1.3,dark),0.2*(1.0-dark));
+            return mix(c,clamp(t,0.0,1.0),a);
+        }
+        """;
+    private static final String HQ_BAR_FIELD = """
+        float3 trackField(float2 p,float2 h) { return hqCorner(p,h,min(h.x,h.y)); }
+        float trackShadow(float2 q,float2 h) {
+            float k=hqUnit((2.0*min(h.x,h.y)-64.0)/96.0);
+            return mix(0.04,mix(0.4,0.6,dark),k)*0.3*hqFall(trackField(q-float2(0,8),h).z/mix(4.0,24.0,k));
+        }
+        """;
+    private static final String HQ_FOLDER_FIELD = """
+        uniform float trackCorner;
+        float3 trackField(float2 p,float2 h) { return hqCorner(p,h,min(trackCorner,min(h.x,h.y))); }
+        float trackShadow(float2 q,float2 h) { return 0.0; }
+        """;
+    private static final String HQ_LENS_BODY = LENS_BODY
+            .replace("float2 backAt = p+f.xy*(below*up-inner)*density;",
+                    "float2 ell=float2(q.x,q.y*h.x/max(h.y,0.001));\n"
+                    + "float2 n=mix(f.xy,ell/max(length(ell),0.0001),0.5);\n"
+                    + "float2 local=clamp(q-f.xy*inner+below*up*n/max(length(n),0.0001),"
+                    + "-max(h-0.5/density,0.0),max(h-0.5/density,0.0));\n"
+                    + "float2 backAt=lensBox.xy+local*density;")
+            .replace("q-f.xy*(material+content)", "q-f.xy*material-n*content/max(length(n),0.0001)")
+            .replace("float a = cover(f.z);", "float a=hqCover(f.z);")
+            .replace("float rim = a < 1.0 ? rimLight(f.z,f.y) : 0.0;",
+                    "float rim=(1.0-a)*hqUnit(hqHair(f.z,f.x,1.0))*optical.x;"
+                    + "float3 rimRgb=rim>0.0 ? ground(p)*(1.0-0.3*rim) : float3(0);")
+            .replace("half3(rim*optical.w)", "half3(rimRgb*rim*optical.w)")
+            .replace("float3 lit = faceLight(col,f.xy,f.z,mix(0.198,0.275,dark),mix(0.099,0.0825,dark));",
+                    "float3 lit=hqLight(col,f,2.0*min(h.x,h.y),2.0,1.0);")
+            .replace("lit *= 1.0-innerShade(f.z,a,f.y);",
+                    "float d=field(q-float2(0,8),h).z/3.0;\n"
+                    + "lit*=1.0-0.10*hqUnit(hqFall(d*0.70710678)-hqFall((d+1.33333)*0.70710678));")
+            .replace("+ rim*(1.0-a)", "+ rimRgb*rim*(1.0-a)");
+    private static final String HQ_COMMON = COMMON + GlassHqShaders.MATH;
+    static final String HQ_TRACK = HQ_COMMON + HQ_BAR_FIELD + GlassHqShaders.REGULAR + HQ_SAMPLE + HQ_TRACK_BODY;
+    static final String HQ_FOLDER_TRACK = HQ_COMMON + HQ_FOLDER_FIELD + GlassHqShaders.REGULAR + HQ_SAMPLE + HQ_TRACK_BODY;
+    static final String HQ_LENS = HQ_COMMON + HQ_BAR_FIELD + HQ_LENS_GROUND + LENS_INPUTS + HQ_LENS_BODY;
+    static final String HQ_FOLDER_LENS = HQ_COMMON + HQ_FOLDER_FIELD + HQ_LENS_GROUND + LENS_INPUTS + HQ_LENS_BODY;
+
     private BarShaders() {}
 }

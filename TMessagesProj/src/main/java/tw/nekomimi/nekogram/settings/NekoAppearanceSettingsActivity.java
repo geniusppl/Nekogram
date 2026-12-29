@@ -113,13 +113,15 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 .setEnabled(NekoGlass.isSupported())
                 .slug("liquidGlass"));
         if (NekoConfig.liquidGlass && NekoGlass.isSupported()) {
+            final boolean flClash = NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH;
+            final int styleName = flClash ? R.string.GlassStyleFlClash
+                    : NekoGlass.isGlassHq() ? R.string.GlassStyleHq : R.string.GlassStyleLgui;
+            final boolean unavailable = !flClash && !tw.nekomimi.nekogram.glass.LguiGlass.probe();
             items.add(TextSettingsCellFactory.of(glassStyleRow, LocaleController.getString(R.string.GlassStyle),
-                    NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH ? LocaleController.getString(R.string.GlassStyleFlClash)
-                            // the shader did not compile on this device: the glass fell back to the simple path
-                            : LocaleController.getString(R.string.GlassStyleLgui) + (android.os.Build.VERSION.SDK_INT >= 33 && !tw.nekomimi.nekogram.glass.LguiGlass.probe()
-                            ? " " + LocaleController.getString(R.string.GlassStyleUnavailable) : "")).slug("glassStyle"));
-            if (NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_LGUI && NekoGlass.isLguiStyle()) {
-                // smart-34 diagnostic switches (Liquid Glass UI only; off = a flat fill instead)
+                    LocaleController.getString(styleName)
+                    + (unavailable ? " " + LocaleController.getString(R.string.GlassStyleUnavailable) : "")).slug("glassStyle"));
+            if (NekoGlass.usesAdvancedGlass()) {
+                // Shared diagnostics. Off = the existing flat/fallback path for that surface.
                 items.add(UItem.asCheck(dbgBarRow, "调试：底栏玻璃").slug("nekoDbgLguiBar").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR)));
                 items.add(UItem.asCheck(dbgTabsRow, "调试：文件夹标签玻璃").slug("nekoDbgLguiTabs").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_TABS)));
                 items.add(UItem.asCheck(dbgTabCheapRow, "调试：标签玻璃轻量取样").slug("nekoDbgLguiTabCheap").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_TAB_CHEAP)));
@@ -312,6 +314,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
             types.add(NekoConfig.GLASS_STYLE_LGUI);
             arrayList.add(LocaleController.getString(R.string.GlassStyleFlClash));
             types.add(NekoConfig.GLASS_STYLE_FLCLASH);
+            arrayList.add(LocaleController.getString(R.string.GlassStyleHq));
+            types.add(NekoConfig.GLASS_STYLE_HQ);
             showPopup(arrayList, Math.max(0, types.indexOf(NekoConfig.glassStyle)), item, view, i -> {
                 NekoConfig.setGlassStyle(types.get(i));
                 listView.adapter.update(true);

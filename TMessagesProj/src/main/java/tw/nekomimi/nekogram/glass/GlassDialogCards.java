@@ -77,7 +77,7 @@ public final class GlassDialogCards {
         final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
         final boolean dark = NekoGlass.isDark(base | 0xFF000000);
         final float a = Math.min(1f, alpha);
-        if (NekoGlass.isLguiStyle()) {
+        if (NekoGlass.usesAdvancedGlass()) {
             drawLguiCard(canvas, rect, radius, a, tint, dark);
             return;
         }

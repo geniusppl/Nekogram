@@ -253,7 +253,7 @@ public class Switch extends View implements Theme.Colorable {
     }
 
     private boolean useGlass() {
-        return NekoGlass.isLguiStyle() && LguiDebug.get(LguiDebug.KEY_M3_SWITCH);
+        return NekoGlass.usesAdvancedGlass() && LguiDebug.get(LguiDebug.KEY_M3_SWITCH);
     }
 
     private boolean glassHeld() {
@@ -490,7 +490,9 @@ public class Switch extends View implements Theme.Colorable {
         final float press = !glass ? 0 : !motionEnabled ? (glassHeld() ? 1 : 0)
                 : glassMotion == null ? 0 : glassMotion.press;
         final float clear = LguiSwitch.alpha(press);
-        final float thumbHy = LguiSwitch.THUMB_H * unit * .5f * LguiSwitch.scale(press);
+        final boolean hq = glass && NekoGlass.isGlassHq();
+        final float size = hq && motionEnabled && glassMotion != null ? glassMotion.size : press;
+        final float thumbHy = LguiSwitch.THUMB_H * unit * .5f * LguiSwitch.scale(size);
         final float thumbHx = LguiSwitch.THUMB_W / LguiSwitch.THUMB_H * thumbHy;
         final float lensX = LguiSwitch.clamp(centerX + (progress - .5f) * LguiSwitch.TRAVEL * unit,
                 thumbHx + .5f, getMeasuredWidth() - thumbHx - .5f);

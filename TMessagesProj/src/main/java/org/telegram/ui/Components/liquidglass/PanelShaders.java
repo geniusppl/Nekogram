@@ -155,5 +155,78 @@ final class PanelShaders {
     }
 
 
+    private static final String HQ_BODY = """
+        float3 shape(float2 q) {
+            float2 h=half0/density;
+            float r=q.x<0.0 ? (q.y<0.0 ? radii.x : radii.w) : (q.y<0.0 ? radii.y : radii.z);
+            return hqCorner(q,h,min(r/density,min(h.x,h.y)));
+        }
+        float3 hqSample(float2 p,float radius) {
+            float3 sharp=float3(image.eval(p*density).rgb);
+            return frost>0.0 && radius>0.0 ? mix(sharp,coarse(p*density),frost*hqUnit(radius/8.0)) : sharp;
+        }
+        float3 face(float2 p) {
+            float2 q=(p-center)/density;
+            float3 f=shape(q);
+            float clearGlass=step(1.5,tone);
+            float2 h=half0/density;
+            float side=2.0*min(h.x,h.y);
+            float3 c=hqFace(p/density,f,q,h,clearGlass)*(1.0-dim);
+            c=mix(c,tint.rgb,tint.a);
+            float d=shape(q-float2(0,8)).z/5.0;
+            c*=1.0-0.06*(1.0-clearGlass)*hqUnit(hqFall(d*0.70710678)-hqFall((d+0.8)*0.70710678));
+            return hqLight(c,f,side,clearGlass,1.0);
+        }
+        half4 main(float2 p) {
+            float2 q=(p-center)/density;
+            float3 f=shape(q);
+            float a=hqCover(f.z);
+            float4 under=outside>0.0 ? float4(image.eval(p)) : float4(0);
+            float hair=hqHair(f.z,f.x,0.0);
+            float4 glass=float4(a>0.0 ? face(p)*a : float3(0),a);
+            float3 back=float3(image.eval(p).rgb);
+            float shade=hqUnit(hair)*(1.0-a);
+            float3 rim=back*(1.0-mix(0.25,0.30,step(2.0,density))*hair*(3.0-2.0*back));
+            glass+=float4(clamp(rim,0.0,1.0)*shade,shade);
+            return half4((glass+under*(1.0-glass.a))*opacity);
+        }
+        """;
+    private static final String HQ_COMMON = BarShaders.MATH + GlassHqShaders.MATH + GlassHqShaders.REGULAR + HQ_BODY;
+    static final String HQ_SNAPSHOT = INPUTS + COARSE_MIP + HQ_COMMON;
+    static final String HQ_LIVE = INPUTS + COARSE_NONE + HQ_COMMON;
+    static final String HQ_GOOEY = HQ_SNAPSHOT
+            .replace("float3 shape(float2 q) {", "float3 rectShape(float2 q) {")
+            .replace("float3 face(float2 p) {", hqGooeyShape() + "float3 face(float2 p) {")
+            .replace("return half4((glass+under*(1.0-glass.a))*opacity);",
+                    "float side=2.0*min(half0.x,half0.y)/density;\n"
+                    + "float large=hqUnit((side-64.0)/96.0);\n"
+                    + "float drop=mix(0.04,mix(0.4,0.6,dark),large)*0.3"
+                    + "*hqFall(shape(q-float2(0,8)).z/mix(4.0,24.0,large));\n"
+                    + "drop=min(drop,shadow);\n"
+                    + "return half4((glass+float4(0,0,0,drop*(1.0-glass.a)))*(trigCover(q)*opacity));");
+
+    private static String hqGooeyShape() {
+        // Glass HQ's Gaussian union of two softened signed distances. Preserve the host's
+        // neck envelope so an anchored menu never grows into another touch target.
+        return GOOEY_SHAPE
+                .replace(GOOEY_SHAPE.substring(GOOEY_SHAPE.indexOf("    float2 v = abs(p)"),
+                                GOOEY_SHAPE.indexOf("float trigSoft")),
+                        "    return hqCorner(p,trig.zw,r);\n}\n")
+                .replace("float h = clamp(0.5+0.5*(t.z-b.z)/k,0.0,1.0);\n"
+                                + "    float2 n = mix(t.xy,b.xy,h);\n"
+                                + "    return float3(n/max(length(n),0.0001),mix(t.z,b.z,h)-k*h*(1.0-h));",
+                        "float halfA=min(half0.x,half0.y)/density,halfB=min(trig.z,trig.w);\n"
+                        + "float a=max(0.0,b.z+halfA),e=max(0.0,t.z+halfB);\n"
+                        + "float ka=k*hqUnit(radii.x/density/max(halfA,0.001));\n"
+                        + "float kb=k*hqUnit(trigLook.x/max(halfB,0.001));\n"
+                        + "float ra=sqrt(a*a+1.57*ka*ka),rb=sqrt(e*e+1.57*kb*kb);\n"
+                        + "float spread=max(k*distance(b.xy*a/max(ra,0.001),t.xy*e/max(rb,0.001)),0.001);\n"
+                        + "float x=((ra-halfA)-(rb-halfB))/spread;\n"
+                        + "float h=1.0/(1.0+exp(-1.702*x));\n"
+                        + "float2 n=mix(b.xy,t.xy,h);\n"
+                        + "return float3(n/max(length(n),0.0001),mix(ra-halfA,rb-halfB,h)"
+                        + "-spread*0.3989*exp(-0.5*x*x));");
+    }
+
     private PanelShaders() {}
 }

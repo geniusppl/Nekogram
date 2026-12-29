@@ -303,7 +303,7 @@ public final class LguiDebug {
     }
 
     private static boolean lgui() {
-        return NekoGlass.isLguiStyle();
+        return NekoGlass.usesAdvancedGlass();
     }
 
     /** The bottom tab bar's glass is replaced by a flat fill. */
@@ -705,7 +705,7 @@ public final class LguiDebug {
             lines[4] = "frame max " + Math.round(fmTotalMax / 1e6) + " gpu " + (gc == 0 ? "-" : Math.round(fmGpuSum / 1e6 / gc) + "/" + Math.round(fmGpuMax / 1e6)) + " tabKeep " + tabKeep + " cheap " + tabCheapRec + (tabCheap ? "" : "(off)") + " bar " + barCheapRec + "/" + barFrozen + (barCheap ? "" : "(off)") + " barCache " + barCache + " tabCache " + tabCache + (softFailBar || softFailTabs ? " softFail " + (softFailBar ? "bar" : "") + (softFailBar && softFailTabs ? "/" : "") + (softFailTabs ? "tabs" : "") : "");
             lines[5] = "tabRec " + tm(T_TAB_REC) + " tabLive " + tm(T_TAB_SHOT) + " tabDraw " + tm(T_TAB_DRAW);
             lines[6] = "barRec " + tm(T_BAR_REC) + " barLive " + tm(T_BAR_SHOT) + " barDraw " + tm(T_BAR_DRAW);
-            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0) + (NekoGlass.isLguiStyle() ? (m2LegacyMotion ? " M2:M1" : " M2:demo") + (m2TabsLegacyMotion ? " tabs:M1" : " tabs:demo") : "");
+            lines[7] = "topo " + topoCount() + " " + topoLast + " | lens " + tm(T_LENS) + " lensBar " + tm(T_LENS_BAR) + " tabsView " + tm(T_TABS_VIEW) + " | bar" + (bar ? 1 : 0) + " tabs" + (tabs ? 1 : 0) + " shadow" + (cardShadow ? 1 : 0) + " other" + (other ? 1 : 0) + " lensB" + (barLens ? 1 : 0) + " lensT" + (tabsLens ? 1 : 0) + (NekoGlass.usesAdvancedGlass() ? (m2LegacyMotion ? " M2:M1" : " M2:demo") + (m2TabsLegacyMotion ? " tabs:M1" : " tabs:demo") : "");
             shAll += shNew;
             fxAll += fxNew;
             shNew = fxNew = capBar = shader = rest = cardBake = cardLive = fragCap = engInv = engInvDraw = barRecord = trigReal = trigSoft = tabKeep = tabCheapRec = barCheapRec = barFrozen = barCache = tabCache = 0;

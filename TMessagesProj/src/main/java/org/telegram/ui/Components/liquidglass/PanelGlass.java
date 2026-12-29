@@ -39,10 +39,12 @@ import tw.nekomimi.nekogram.glass.NekoGlass;
  * menu / dialog / sheet opens, or the live glass node the toolbars and input bar already own.
  */
 public final class PanelGlass {
-    private static boolean broken;
+    private static final boolean[] broken = new boolean[2];
+
+    private static int material() { return NekoGlass.isGlassHq() ? 1 : 0; }
 
     public static boolean on(String key) {
-        return !broken && Build.VERSION.SDK_INT >= 33 && NekoGlass.isLguiStyle() && LguiDebug.get(key);
+        return !broken[material()] && Build.VERSION.SDK_INT >= 33 && NekoGlass.usesAdvancedGlass() && LguiDebug.get(key);
     }
 
     private static boolean clear() {
@@ -144,6 +146,7 @@ public final class PanelGlass {
 
     public static final class Painter {
         private Object shader;
+        private int shaderMaterial = -1;
         private final Paint paint = new Paint();
 
         /** radii: tl, tr, br, bl. Returns false when the caller has to draw its old material. */
@@ -162,12 +165,12 @@ public final class PanelGlass {
 
         public boolean draw(Canvas canvas, RectF rect, float tl, float tr, float br, float bl,
                             Shader sharp, Shader frost, int color, float dim, float alpha, boolean search) {
-            if (broken || Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated() || rect.isEmpty()) return false;
+            if (broken[material()] || Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated() || rect.isEmpty()) return false;
             try {
                 drawImpl(canvas, rect, tl, tr, br, bl, sharp, frost, color, dim, alpha, search);
                 return true;
             } catch (RuntimeException e) {
-                broken = true;
+                broken[material()] = true;
                 FileLog.e(e);
                 return false;
             }
@@ -176,8 +179,10 @@ public final class PanelGlass {
         @TargetApi(33)
         private void drawImpl(Canvas canvas, RectF rect, float tl, float tr, float br, float bl,
                               Shader sharp, Shader frost, int color, float dim, float alpha, boolean search) {
-            if (shader == null) {
-                shader = new RuntimeShader(PanelShaders.SNAPSHOT);
+            final int selected = material();
+            if (shader == null || shaderMaterial != selected) {
+                shader = new RuntimeShader(selected == 1 ? PanelShaders.HQ_SNAPSHOT : PanelShaders.SNAPSHOT);
+                shaderMaterial = selected;
                 LguiDebug.shNew++;
                 paint.setShader((RuntimeShader) shader);
             }
@@ -186,9 +191,11 @@ public final class PanelGlass {
             s.setInputShader("image", sharp);
             s.setInputShader("mip", frost);
             // glass-popup.tsx / glass-dialog.tsx: 60% tint (dark: 70%), frost mix 0.89
-            final float cover = clear() ? 0 : search ? .74f : dark ? .70f : .60f;
+            final boolean clear = clear();
+            final float cover = clear ? 0 : selected == 1 ? (search ? .30f : .14f) : search ? .74f : dark ? .70f : .60f;
             uniforms(s, AndroidUtilities.density, rect.centerX(), rect.centerY(), rect.width() / 2, rect.height() / 2,
-                    tl, tr, br, bl, dark, clear() ? 0 : .89f, color, cover, 0, dim, alpha, 0);
+                    tl, tr, br, bl, dark, clear ? (selected == 1 ? .15f : 0) : .89f, color, cover,
+                    selected == 1 && clear ? 2 : 0, dim, alpha, 0);
             canvas.drawRect(rect, paint);
         }
     }
@@ -200,8 +207,9 @@ public final class PanelGlass {
      * control's rect, with the soft shadow the resting popup has. A failure here only drops this painter.
      */
     public static final class GooeyPainter {
-        private static boolean gooeyBroken;
+        private static final boolean[] gooeyBroken = new boolean[2];
         private Object shader;
+        private int shaderMaterial = -1;
         private final Paint paint = new Paint();
 
         /** All geometry in canvas px. softness 0 = the control is gone, the panel alone. */
@@ -217,7 +225,7 @@ public final class PanelGlass {
                             float trigCx, float trigCy, float trigHx, float trigHy,
                             float softness, float trigCover, float neck, float fade, float reach,
                             Snapshot snapshot, float originX, float originY, int color, float frostProgress) {
-            if (broken || gooeyBroken || Build.VERSION.SDK_INT < 33 || snapshot == null || !canvas.isHardwareAccelerated()) {
+            if (broken[material()] || gooeyBroken[material()] || Build.VERSION.SDK_INT < 33 || snapshot == null || !canvas.isHardwareAccelerated()) {
                 return false;
             }
             try {
@@ -226,7 +234,7 @@ public final class PanelGlass {
                         softness, trigCover, neck, fade, reach, snapshot, color, frostProgress);
                 return true;
             } catch (RuntimeException e) {
-                gooeyBroken = true;
+                gooeyBroken[material()] = true;
                 FileLog.e(e);
                 return false;
             }
@@ -237,8 +245,10 @@ public final class PanelGlass {
                               float trigCx, float trigCy, float trigHx, float trigHy,
                               float softness, float trigCover, float neck, float fade, float reach,
                               Snapshot snapshot, int color, float frostProgress) {
-            if (shader == null) {
-                shader = new RuntimeShader(PanelShaders.GOOEY);
+            final int selected = material();
+            if (shader == null || shaderMaterial != selected) {
+                shader = new RuntimeShader(selected == 1 ? PanelShaders.HQ_GOOEY : PanelShaders.GOOEY);
+                shaderMaterial = selected;
                 paint.setShader((RuntimeShader) shader);
             }
             final RuntimeShader s = (RuntimeShader) shader;
@@ -247,8 +257,11 @@ public final class PanelGlass {
             s.setInputShader("image", snapshot.sharp);
             s.setInputShader("mip", snapshot.frost);
             // the same numbers Painter rests with
-            final float cover = clear() ? 0 : dark ? .70f : .60f;
-            uniforms(s, d, cx, cy, hx, hy, radius, radius, radius, radius, dark, clear() ? 0 : .89f * frostProgress, color, cover, 0, 0, 1, 0);
+            final boolean clear = clear();
+            final float cover = clear ? 0 : selected == 1 ? .14f : dark ? .70f : .60f;
+            final float frost = (clear ? (selected == 1 ? .15f : 0) : .89f) * frostProgress;
+            uniforms(s, d, cx, cy, hx, hy, radius, radius, radius, radius, dark, frost, color, cover,
+                    selected == 1 && clear ? 2 : 0, 0, 1, 0);
             s.setFloatUniform("trig", (trigCx - cx) / d, (trigCy - cy) / d, trigHx / d, trigHy / d);
             s.setFloatUniform("trigLook", Math.min(trigHx, trigHy) / d, softness / d, trigCover);
             s.setFloatUniform("trigNeck", neck / d, fade, reach);
@@ -279,9 +292,9 @@ public final class PanelGlass {
     public static RuntimeShader liveShader() {
         try {
             LguiDebug.shNew++;
-            return new RuntimeShader(PanelShaders.LIVE);
+            return new RuntimeShader(NekoGlass.isGlassHq() ? PanelShaders.HQ_LIVE : PanelShaders.LIVE);
         } catch (RuntimeException e) {
-            broken = true;
+            broken[material()] = true;
             FileLog.e(e);
             return null;
         }
@@ -297,11 +310,13 @@ public final class PanelGlass {
             // zero frost; the accepted bar face's tone curve keeps titles and typed text readable
             final boolean clear = clear();
             // GlassSearch default tint; use the factory's existing backdrop without another blur pass.
+            final boolean hq = NekoGlass.isGlassHq();
             uniforms(s, density, cx, cy, hx, hy, tl, tr, br, bl, dark, 0, color,
-                    !clear && search ? .74f : 0, !clear && !search ? 1 : 0, 0, 1, 1);
+                    !clear && search ? (hq ? .30f : .74f) : 0,
+                    hq ? (clear ? 2 : 0) : !clear && !search ? 1 : 0, 0, 1, 1);
             return RenderEffect.createRuntimeShaderEffect(s, "image");
         } catch (RuntimeException e) {
-            broken = true;
+            broken[material()] = true;
             FileLog.e(e);
             return null;
         }
@@ -405,7 +420,7 @@ public final class PanelGlass {
     public static void drawCardFace(Canvas canvas, RectF rect, float radius, boolean dark, float alpha) {
         final int w = Math.round(rect.width()), h = Math.round(rect.height());
         if (w <= 0 || h <= 0 || h > 1024) return;
-        final long key = ((long) w << 32) | ((long) h << 12) | ((long) Math.round(radius) << 1) | (dark ? 1 : 0);
+        final long key = ((long) w << 32) | ((long) h << 12) | ((long) Math.round(radius) << 1) | (dark ? 1 : 0) | (NekoGlass.isGlassHq() ? 1L << 63 : 0L);
         Bitmap face = null;
         for (int i = 0; i < faces.length; i++) {
             if (faces[i] != null && faceKeys[i] == key) face = faces[i];
@@ -432,6 +447,24 @@ public final class PanelGlass {
         final Canvas c = new Canvas(bitmap);
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF r = new RectF();
+        if (NekoGlass.isGlassHq()) {
+            // Regular glass has no spectral fringe. Bake two directional highlights and the soft
+            // inner lip; keep rows independent of backdrop captures, as with the original card.
+            r.set(.65f * d, .65f * d, w - .65f * d, h - .65f * d);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1, d));
+            p.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{dark ? 0x64ffffff : 0x85ffffff, 0x36000000,
+                            dark ? 0x64ffffff : 0x85ffffff}, new float[]{0, .5f, 1}, Shader.TileMode.CLAMP));
+            c.drawRoundRect(r, Math.max(0, radius - .65f * d), Math.max(0, radius - .65f * d), p);
+            p.setShader(null);
+            p.setColor(dark ? 0x22000000 : 0x12000000);
+            p.setStrokeWidth(Math.max(1, .75f * d));
+            r.inset(1.25f * d, 1.25f * d);
+            c.drawRoundRect(r, Math.max(0, radius - 1.9f * d), Math.max(0, radius - 1.9f * d), p);
+            bitmap.prepareToDraw();
+            return bitmap;
+        }
         // narrow top sheen
         p.setShader(new LinearGradient(0, 0, 0, 6 * d, dark ? 0x15ffffff : 0x26ffffff, 0x00ffffff, Shader.TileMode.CLAMP));
         r.set(0, 0, w, h);

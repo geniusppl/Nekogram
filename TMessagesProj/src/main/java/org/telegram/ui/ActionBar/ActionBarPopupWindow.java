@@ -461,6 +461,10 @@ public class ActionBarPopupWindow extends PopupWindow {
         private GlassMenuMotion.SoftFocus nekoMenuFocus;
 
         public void setNekoMenuFrame(RectF clip, float radius, float alpha, float zoom, float pivotX, float pivotY) {
+            setNekoMenuFrame(clip, radius, alpha, zoom, pivotX, pivotY, 8f * (1f - alpha));
+        }
+
+        public void setNekoMenuFrame(RectF clip, float radius, float alpha, float zoom, float pivotX, float pivotY, float blurDp) {
             if (nekoMenuClip == null) {
                 nekoMenuClip = new Path();
                 nekoMenuFocus = new GlassMenuMotion.SoftFocus();
@@ -471,7 +475,7 @@ public class ActionBarPopupWindow extends PopupWindow {
             nekoMenuZoom = zoom;
             nekoMenuPivotX = pivotX;
             nekoMenuPivotY = pivotY;
-            nekoMenuFocus.set(linearLayout, clip != null && alpha > 0f ? 8f * (1f - alpha) : 0f);
+            nekoMenuFocus.set(linearLayout, clip != null && alpha > 0f ? blurDp : 0f);
             invalidate();
         }
 

@@ -46,6 +46,15 @@ public final class NekoGlass {
         return Build.VERSION.SDK_INT >= 33 && NekoConfig.liquidGlass;
     }
 
+    public static boolean isGlassHq() {
+        return isActive() && NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_HQ;
+    }
+
+    /** Both styles share the bounded M2/M3 capture, diagnostics, and native fallbacks. */
+    public static boolean usesAdvancedGlass() {
+        return isLguiStyle() || (isGlassHq() && LguiGlass.isAvailable());
+    }
+
     /**
      * Glass style "Liquid Glass UI" (Settings → 玻璃风格, the default): its shader stands in for
      * the FlClash look on the bars, the tab lens, popups and floating buttons, and the chat cards
