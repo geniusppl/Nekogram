@@ -969,6 +969,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         @Override
         protected void dispatchDraw(Canvas canvas) {
+            tw.nekomimi.nekogram.bowel.Bowel.drawBackdrop(canvas, this);
             glassEngine.invalidateOnDraw();
             if (invalidateScrollY && (rightSlidingDialogContainer == null || !rightSlidingDialogContainer.hasFragment()) && progressToActionMode == 0) {
                 invalidateScrollY = false;
