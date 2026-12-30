@@ -295,6 +295,7 @@ public abstract class BaseFragment {
 
     private View performCreateViewImpl(Context context) {
         final View view = createView(context);
+        tw.nekomimi.nekogram.bowel.Bowel.decorate(view);
 
         final RecyclerListView listViewForGlass = getListViewForSimpleGlass();
         final SectionsScrollView scrollViewForGlass = getScrollViewForSimpleGlass();

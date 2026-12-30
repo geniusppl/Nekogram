@@ -438,6 +438,7 @@ public class MainTabsLayout extends AnimatedLinearLayout implements ItemOptions.
         }
 
         super.dispatchDraw(canvas);
+        tw.nekomimi.nekogram.bowel.Bowel.adornTabBar(canvas, getWidth(), getHeight(), dp(DialogsActivity.MAIN_TABS_MARGIN));
         if (hasM1Glass() && canvas.isHardwareAccelerated()) m1Glass.hud(canvas);
     }
 

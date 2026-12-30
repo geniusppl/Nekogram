@@ -146,6 +146,9 @@ public class NekoConfig {
     public static final int GLASS_STYLE_LGUI = 0;
     public static final int GLASS_STYLE_FLCLASH = 1;
     public static final int GLASS_STYLE_HQ = 2;
+    public static final int GLASS_STYLE_BOWEL = 3;
+    public static String bowelSkin = "paper";
+    public static boolean bowelEffects = true;
     public static int glassStyle = GLASS_STYLE_LGUI;
     public static boolean tryToOpenAllLinksInIV = false;
     public static boolean unmuteVideosWithVolumeButtons = true;
@@ -259,6 +262,9 @@ public class NekoConfig {
             glassCardRadius = preferences.getInt("nekoGlassCardRadius", 24);
             glassTransparency = preferences.getInt("nekoGlassTransparency", 50);
             glassStyle = preferences.getInt("nekoGlassStyle", GLASS_STYLE_LGUI);
+            bowelSkin = preferences.getString("nekoBowelSkin", "paper");
+            bowelEffects = preferences.getBoolean("nekoBowelEffects", true);
+            tw.nekomimi.nekogram.bowel.Bowel.reload();
             tryToOpenAllLinksInIV = preferences.getBoolean("tryToOpenAllLinksInIV", false);
             unmuteVideosWithVolumeButtons = preferences.getBoolean("unmuteVideosWithVolumeButtons", true);
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
@@ -1194,6 +1200,16 @@ public class NekoConfig {
     public static void setGlassStyle(int value) {
         glassStyle = value;
         preferences.edit().putInt("nekoGlassStyle", value).apply();
+    }
+
+    public static void setBowelSkin(String value) {
+        bowelSkin = value;
+        preferences.edit().putString("nekoBowelSkin", value).apply();
+    }
+
+    public static void toggleBowelEffects() {
+        bowelEffects = !bowelEffects;
+        preferences.edit().putBoolean("nekoBowelEffects", bowelEffects).apply();
     }
 
     public static void setGlassTransparency(int value) {
