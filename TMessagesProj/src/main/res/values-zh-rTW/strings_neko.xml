@@ -137,6 +137,8 @@
     <string name="MaxRecentStickers">最大最近貼紙數量</string>
     <string name="DisableJumpToNextChannel">不要滑動跳轉到下一個頻道</string>
     <string name="DisableGreetingSticker">不要「打招呼」表情</string>
+    <string name="DisableSponsoredMessages">封鎖廣告</string>
+    <string name="DisableSponsoredMessagesAbout">不請求也不顯示 Telegram 贊助廣告（聊天、搜尋、影片和資訊流）。</string>
     <string name="DeleteAllFromSelfAdmin">擁有管理員權限</string>
     <string name="OfficialSite">官方網站</string>
     <string name="MutualContact">相互聯繫</string>

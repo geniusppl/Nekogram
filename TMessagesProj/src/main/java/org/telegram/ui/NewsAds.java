@@ -16,6 +16,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_feed;
 
 import java.util.ArrayList;
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class NewsAds {
 
@@ -176,7 +177,8 @@ public class NewsAds {
 
     public static int getDesign() {
         // The feed's ads wear Post only; Card and Banner stay in the code, out of the menu.
-        return DESIGN_POST;
+        // DESIGN_OFF neither requests nor places ads, and drops the ones already placed on the next rebuild.
+        return NekoConfig.disableSponsoredMessages ? DESIGN_OFF : DESIGN_POST;
     }
 
     public static void setDesign(int design) {

@@ -52,6 +52,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
     private final int showTimeHintRow = rowId++;
     private final int reducedColorsRow = rowId++;
 
+    private final int disableSponsoredMessagesRow = rowId++;
     private final int ignoreBlockedRow = rowId++;
     private final int quickForwardRow = rowId++;
     private final int hideKeyboardOnChatScrollRow = rowId++;
@@ -109,6 +110,7 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
         items.add(UItem.asShadow(null));
 
         items.add(UItem.asHeader(LocaleController.getString(R.string.Chat)));
+        items.add(UItem.asCheck(disableSponsoredMessagesRow, LocaleController.getString(R.string.DisableSponsoredMessages), LocaleController.getString(R.string.DisableSponsoredMessagesAbout)).slug("disableSponsoredMessages").setChecked(NekoConfig.disableSponsoredMessages));
         items.add(UItem.asCheck(ignoreBlockedRow, LocaleController.getString(R.string.IgnoreBlocked), LocaleController.getString(R.string.IgnoreBlockedAbout)).slug("ignoreBlocked").setChecked(NekoConfig.ignoreBlocked));
         items.add(UItem.asCheck(quickForwardRow, LocaleController.getString(R.string.QuickForward)).slug("quickForward").setChecked(NekoConfig.quickForward));
         items.add(UItem.asCheck(hideKeyboardOnChatScrollRow, LocaleController.getString(R.string.HideKeyboardOnChatScroll)).slug("hideKeyboardOnChatScroll").setChecked(NekoConfig.hideKeyboardOnChatScroll));
@@ -228,6 +230,11 @@ public class NekoChatSettingsActivity extends BaseNekoSettingsActivity {
             NekoConfig.toggleDisableJumpToNextChannel();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.disableJumpToNextChannel);
+            }
+        } else if (id == disableSponsoredMessagesRow) {
+            NekoConfig.toggleDisableSponsoredMessages();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.disableSponsoredMessages);
             }
         } else if (id == disableGreetingStickerRow) {
             NekoConfig.toggleDisableGreetingSticker();

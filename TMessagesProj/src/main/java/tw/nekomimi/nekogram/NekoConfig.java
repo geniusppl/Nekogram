@@ -88,6 +88,7 @@ public class NekoConfig {
     public static boolean confirmAVMessage = false;
     public static boolean disableGreetingSticker = false;
     public static boolean disableInstantCamera = false;
+    public static boolean disableSponsoredMessages = true;
     public static boolean disableJumpToNextChannel = false;
     public static boolean disableMarkdownByDefault = false;
     public static boolean disableNumberRounding = false;
@@ -203,6 +204,7 @@ public class NekoConfig {
             confirmAVMessage = preferences.getBoolean("confirmAVMessage", false);
             disableGreetingSticker = preferences.getBoolean("disableGreetingSticker", false);
             disableInstantCamera = preferences.getBoolean("disableInstantCamera", false);
+            disableSponsoredMessages = preferences.getBoolean("disableSponsoredMessages", true);
             disableJumpToNextChannel = preferences.getBoolean("disableJumpToNextChannel", false);
             disableMarkdownByDefault = preferences.getBoolean("disableMarkdownByDefault", false);
             disableNumberRounding = preferences.getBoolean("disableNumberRounding", false);
@@ -346,6 +348,9 @@ public class NekoConfig {
         }
         if (preferences.contains("disableGreetingSticker")) {
             object.addProperty("disableGreetingSticker", preferences.getBoolean("disableGreetingSticker", false));
+        }
+        if (preferences.contains("disableSponsoredMessages")) {
+            object.addProperty("disableSponsoredMessages", preferences.getBoolean("disableSponsoredMessages", true));
         }
         if (preferences.contains("disableInstantCamera")) {
             object.addProperty("disableInstantCamera", preferences.getBoolean("disableInstantCamera", false));
@@ -618,6 +623,9 @@ public class NekoConfig {
         }
         if (object.has("disableGreetingSticker")) {
             editor.putBoolean("disableGreetingSticker", object.get("disableGreetingSticker").getAsBoolean());
+        }
+        if (object.has("disableSponsoredMessages")) {
+            editor.putBoolean("disableSponsoredMessages", object.get("disableSponsoredMessages").getAsBoolean());
         }
         if (object.has("disableInstantCamera")) {
             editor.putBoolean("disableInstantCamera", object.get("disableInstantCamera").getAsBoolean());
@@ -916,6 +924,11 @@ public class NekoConfig {
     public static void toggleDisableGreetingSticker() {
         disableGreetingSticker = !disableGreetingSticker;
         preferences.edit().putBoolean("disableGreetingSticker", disableGreetingSticker).apply();
+    }
+
+    public static void toggleDisableSponsoredMessages() {
+        disableSponsoredMessages = !disableSponsoredMessages;
+        preferences.edit().putBoolean("disableSponsoredMessages", disableSponsoredMessages).apply();
     }
 
     public static void toggleDisableInstantCamera() {

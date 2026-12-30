@@ -74,6 +74,7 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 
 import java.util.ArrayList;
 import java.util.Objects;
+import tw.nekomimi.nekogram.NekoConfig;
 
 public class VideoAds {
 
@@ -180,6 +181,9 @@ public static VideoAds make(
         this.bulletinFactory = bulletinFactory;
         this.lastTime = System.currentTimeMillis();
         this.first = true;
+        if (NekoConfig.disableSponsoredMessages) {
+            return;
+        }
         if (cache.loaded) {
             start_delay = cache.startDelay;
             between_delay = cache.betweenDelay;

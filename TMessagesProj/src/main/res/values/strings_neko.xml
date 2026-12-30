@@ -140,6 +140,8 @@
     <string name="MaxRecentStickers">Max recent stickers</string>
     <string name="DisableJumpToNextChannel">Disable \"Jump to Next Channel\"</string>
     <string name="DisableGreetingSticker">Disable greeting sticker</string>
+    <string name="DisableSponsoredMessages">Block sponsored messages</string>
+    <string name="DisableSponsoredMessagesAbout">Don\'t request or show Telegram ads in chats, search, videos and the news feed.</string>
     <string name="DeleteAllFromSelfAdmin">With admin rights</string>
     <string name="OfficialSite">Official site</string>
     <string name="MutualContact">Mutual contact</string>
