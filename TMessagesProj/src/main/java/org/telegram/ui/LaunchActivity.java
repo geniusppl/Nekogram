@@ -323,6 +323,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     private FrameLayout shadowTablet;
     private SizeNotifierFrameLayout backgroundTablet;
     public FrameLayout frameLayout;
+    private tw.nekomimi.nekogram.bowel.Bowel.Overlay bowelOverlay;
     private FireworksOverlay fireworksOverlay;
     private BottomSheetTabsOverlay bottomSheetTabsOverlay;
     public DrawerLayoutContainer drawerLayoutContainer;
@@ -536,6 +537,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 setVisibility(GONE);
             }
         });
+        frameLayout.addView(bowelOverlay = new tw.nekomimi.nekogram.bowel.Bowel.Overlay(this), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        if (tw.nekomimi.nekogram.bowel.Bowel.on) {
+            Theme.refreshThemeColors();
+        }
         setupActionBarLayout();
         drawerLayoutContainer.setParentActionBarLayout(actionBarLayout);
         actionBarLayout.setDrawerLayoutContainer(drawerLayoutContainer);
@@ -6906,6 +6911,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onPause() {
         super.onPause();
+        if (bowelOverlay != null) bowelOverlay.setResumed(false);
         isResumed = false;
         WidgetMedia.onAppPaused(true);
         PipCoordinator.getInstance().onActivityPause(this);
@@ -7227,6 +7233,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        if (bowelOverlay != null) bowelOverlay.setResumed(true);
         try {
             // Nekogram: this launch got its first frame up; clears the startup crash flag 5 s later
             tw.nekomimi.nekogram.glass.LguiDebug.bootFirstFrame(getWindow().getDecorView());
@@ -7616,6 +7623,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             fragment.showDialog(dialog);
             dialog.setCanceledOnTouchOutside(false);
         } else if (id == NotificationCenter.didSetNewTheme) {
+            if (bowelOverlay != null) bowelOverlay.invalidate();
             ThemeBind.updateAll();
             notifyThemeColorsChanged();
             Boolean nightTheme = (Boolean) args[0];
