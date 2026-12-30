@@ -8866,7 +8866,8 @@ public class Theme {
                 return animatingColors.valueAt(index);
             }
         }
-        return getColorFromTable(currentColors, key, isDefault);
+        final int color = getColorFromTable(currentColors, key, isDefault);
+        return tw.nekomimi.nekogram.bowel.Bowel.on ? tw.nekomimi.nekogram.bowel.Bowel.themeColor(key, color) : color;
     }
 
     /**
@@ -9704,6 +9705,9 @@ public class Theme {
     }
 
     public static Drawable getCachedWallpaperNonBlocking() {
+        if (tw.nekomimi.nekogram.bowel.Bowel.on) {
+            return tw.nekomimi.nekogram.bowel.Bowel.wallpaper();
+        }
         if (themedWallpaper != null) {
             return themedWallpaper;
         } else {
