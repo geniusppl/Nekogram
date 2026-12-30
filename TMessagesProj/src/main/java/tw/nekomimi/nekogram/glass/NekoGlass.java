@@ -43,7 +43,8 @@ public final class NekoGlass {
 
     /** True when the user turned the switch on and the device can render it. */
     public static boolean isActive() {
-        return Build.VERSION.SDK_INT >= 33 && NekoConfig.liquidGlass;
+        // the Bowel style draws flat skins, so every glass path stays off under it
+        return Build.VERSION.SDK_INT >= 33 && NekoConfig.liquidGlass && NekoConfig.glassStyle != NekoConfig.GLASS_STYLE_BOWEL;
     }
 
     public static boolean isGlassHq() {

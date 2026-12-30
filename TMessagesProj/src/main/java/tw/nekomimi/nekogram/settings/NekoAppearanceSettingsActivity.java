@@ -46,6 +46,8 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
     private final int glassPreviewRow = rowId++;
     private final int glassTransparencyRow = rowId++;
     private final int glassStyleRow = rowId++;
+    private final int bowelSkinRow = rowId++;
+    private final int bowelEffectsRow = rowId++;
     private final int dbgBarRow = rowId++;
     private final int dbgTabsRow = rowId++;
     private final int dbgCardShadowRow = rowId++;
@@ -114,12 +116,19 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 .slug("liquidGlass"));
         if (NekoConfig.liquidGlass && NekoGlass.isSupported()) {
             final boolean flClash = NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_FLCLASH;
-            final int styleName = flClash ? R.string.GlassStyleFlClash
+            final boolean bowel = NekoConfig.glassStyle == NekoConfig.GLASS_STYLE_BOWEL;
+            final int styleName = bowel ? R.string.GlassStyleBowel : flClash ? R.string.GlassStyleFlClash
                     : NekoGlass.isGlassHq() ? R.string.GlassStyleHq : R.string.GlassStyleLgui;
-            final boolean unavailable = !flClash && !tw.nekomimi.nekogram.glass.LguiGlass.probe();
+            final boolean unavailable = !flClash && !bowel && !tw.nekomimi.nekogram.glass.LguiGlass.probe();
             items.add(TextSettingsCellFactory.of(glassStyleRow, LocaleController.getString(R.string.GlassStyle),
                     LocaleController.getString(styleName)
                     + (unavailable ? " " + LocaleController.getString(R.string.GlassStyleUnavailable) : "")).slug("glassStyle"));
+            if (bowel) {
+                final tw.nekomimi.nekogram.bowel.BowelPack pack = tw.nekomimi.nekogram.bowel.Bowel.pack();
+                items.add(TextSettingsCellFactory.of(bowelSkinRow, LocaleController.getString(R.string.BowelSkin),
+                        pack == null ? "" : tw.nekomimi.nekogram.bowel.BowelPicker.name(pack)).slug("bowelSkin"));
+                items.add(UItem.asCheck(bowelEffectsRow, LocaleController.getString(R.string.BowelEffects)).slug("bowelEffects").setChecked(NekoConfig.bowelEffects));
+            }
             if (NekoGlass.usesAdvancedGlass()) {
                 // Shared diagnostics. Off = the existing flat/fallback path for that surface.
                 items.add(UItem.asCheck(dbgBarRow, "调试：底栏玻璃").slug("nekoDbgLguiBar").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_BAR)));
@@ -147,45 +156,47 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 items.add(UItem.asCheck(dbgMenuFlowRow, "调试：菜单流动动画").slug("nekoDbgLguiMenuFlow").setChecked(tw.nekomimi.nekogram.glass.LguiDebug.get(tw.nekomimi.nekogram.glass.LguiDebug.KEY_MENU_FLOW)));
             }
             items.add(UItem.asShadow(null));
-            if (glassPreview == null && getContext() != null) {
-                glassPreview = new GlassPreviewCell(getContext());
+            if (!bowel) {
+                if (glassPreview == null && getContext() != null) {
+                    glassPreview = new GlassPreviewCell(getContext());
+                }
+                if (glassPreview != null) {
+                    items.add(UItem.asCustom(glassPreviewRow, glassPreview));
+                }
+                items.add(UItem.asHeader(LocaleController.getString(R.string.GlassCardRadius)));
+                final UItem[] holder = new UItem[2];
+                final UItem radius = UItem.asIntSlideView(1,
+                        GlassDialogCards.RADIUS_MIN_DP, GlassDialogCards.radiusDp(), GlassDialogCards.RADIUS_MAX_DP,
+                        val -> val + "dp",
+                        val -> {
+                            NekoConfig.setGlassCardRadius(val);
+                            if (holder[0] != null) {
+                                holder[0].intValue = val;
+                            }
+                            if (glassPreview != null) {
+                                glassPreview.invalidate();
+                            }
+                        });
+                holder[0] = radius;
+                radius.id = glassCardRadiusRow;
+                items.add(radius.slug("glassCardRadius"));
+                items.add(UItem.asHeader(LocaleController.getString(R.string.GlassTransparency)));
+                final UItem transparency = UItem.asIntSlideView(1,
+                        0, Math.max(0, Math.min(100, NekoConfig.glassTransparency)), 100,
+                        val -> val + "%",
+                        val -> {
+                            NekoConfig.setGlassTransparency(val);
+                            if (holder[1] != null) {
+                                holder[1].intValue = val;
+                            }
+                            if (glassPreview != null) {
+                                glassPreview.invalidate();
+                            }
+                        });
+                holder[1] = transparency;
+                transparency.id = glassTransparencyRow;
+                items.add(transparency.slug("glassTransparency"));
             }
-            if (glassPreview != null) {
-                items.add(UItem.asCustom(glassPreviewRow, glassPreview));
-            }
-            items.add(UItem.asHeader(LocaleController.getString(R.string.GlassCardRadius)));
-            final UItem[] holder = new UItem[2];
-            final UItem radius = UItem.asIntSlideView(1,
-                    GlassDialogCards.RADIUS_MIN_DP, GlassDialogCards.radiusDp(), GlassDialogCards.RADIUS_MAX_DP,
-                    val -> val + "dp",
-                    val -> {
-                        NekoConfig.setGlassCardRadius(val);
-                        if (holder[0] != null) {
-                            holder[0].intValue = val;
-                        }
-                        if (glassPreview != null) {
-                            glassPreview.invalidate();
-                        }
-                    });
-            holder[0] = radius;
-            radius.id = glassCardRadiusRow;
-            items.add(radius.slug("glassCardRadius"));
-            items.add(UItem.asHeader(LocaleController.getString(R.string.GlassTransparency)));
-            final UItem transparency = UItem.asIntSlideView(1,
-                    0, Math.max(0, Math.min(100, NekoConfig.glassTransparency)), 100,
-                    val -> val + "%",
-                    val -> {
-                        NekoConfig.setGlassTransparency(val);
-                        if (holder[1] != null) {
-                            holder[1].intValue = val;
-                        }
-                        if (glassPreview != null) {
-                            glassPreview.invalidate();
-                        }
-                    });
-            holder[1] = transparency;
-            transparency.id = glassTransparencyRow;
-            items.add(transparency.slug("glassTransparency"));
         }
         items.add(UItem.asShadow(null));
 
@@ -316,8 +327,11 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
             types.add(NekoConfig.GLASS_STYLE_FLCLASH);
             arrayList.add(LocaleController.getString(R.string.GlassStyleHq));
             types.add(NekoConfig.GLASS_STYLE_HQ);
+            arrayList.add(LocaleController.getString(R.string.GlassStyleBowel));
+            types.add(NekoConfig.GLASS_STYLE_BOWEL);
             showPopup(arrayList, Math.max(0, types.indexOf(NekoConfig.glassStyle)), item, view, i -> {
                 NekoConfig.setGlassStyle(types.get(i));
+                applyBowel();
                 listView.adapter.update(true);
                 if (glassPreview != null) {
                     glassPreview.invalidate();
@@ -325,11 +339,23 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
                 parentLayout.rebuildAllFragmentViews(false, false);
                 showRestartBulletin();
             });
+        } else if (id == bowelSkinRow) {
+            tw.nekomimi.nekogram.bowel.BowelPicker.show(getParentActivity(), NekoConfig.bowelSkin, skin -> {
+                NekoConfig.setBowelSkin(skin);
+                applyBowel();
+            });
+        } else if (id == bowelEffectsRow) {
+            NekoConfig.toggleBowelEffects();
+            if (view instanceof TextCheckCell) {
+                ((TextCheckCell) view).setChecked(NekoConfig.bowelEffects);
+            }
+            applyBowel();
         } else if (id == liquidGlassRow) {
             if (!NekoGlass.isSupported()) {
                 return;
             }
             NekoConfig.toggleLiquidGlass();
+            applyBowel();
             if (view instanceof TextCheckCell) {
                 ((TextCheckCell) view).setChecked(NekoConfig.liquidGlass);
             }
@@ -394,6 +420,20 @@ public class NekoAppearanceSettingsActivity extends BaseNekoSettingsActivity {
             item.id = id;
             item.text = title;
             return item;
+        }
+    }
+
+    /** Recolors the app after the Bowel style or one of its options changed; does nothing otherwise. */
+    private void applyBowel() {
+        final boolean was = tw.nekomimi.nekogram.bowel.Bowel.on;
+        tw.nekomimi.nekogram.bowel.Bowel.reload();
+        if (!was && !tw.nekomimi.nekogram.bowel.Bowel.on) return;
+        org.telegram.ui.ActionBar.Theme.refreshThemeColors();
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+        if (parentLayout != null) {
+            parentLayout.rebuildAllFragmentViews(false, false);
         }
     }
 }

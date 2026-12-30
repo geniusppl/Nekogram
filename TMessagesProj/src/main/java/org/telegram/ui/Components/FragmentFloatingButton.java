@@ -301,6 +301,11 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
 
     @Override
     public void draw(@NonNull Canvas canvas) {
+        drawButton(canvas);
+        tw.nekomimi.nekogram.bowel.Bowel.adornButton(canvas, getWidth(), getHeight(), !isSubButton);
+    }
+
+    private void drawButton(@NonNull Canvas canvas) {
         if (glassStyle) {
             if (isSubButton) {
                 final float inset = dpf2(5.66f);

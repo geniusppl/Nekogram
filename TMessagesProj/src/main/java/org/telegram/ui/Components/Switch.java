@@ -457,6 +457,11 @@ public class Switch extends View implements Theme.Colorable {
             return;
         }
 
+        if (tw.nekomimi.nekogram.bowel.Bowel.on && iconDrawable == null && drawIconType == 0
+                && tw.nekomimi.nekogram.bowel.Bowel.drawSwitch(canvas, getMeasuredWidth(), getMeasuredHeight(), progress, isChecked)) {
+            return;
+        }
+
         final boolean glass = useGlass();
         final boolean motionEnabled = glass && glassAnimationsEnabled();
         if (glassFrameMs != 0) {
