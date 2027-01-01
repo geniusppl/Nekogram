@@ -809,6 +809,10 @@ public class FileLoadOperation {
         }
     }
 
+    boolean canReadVideoPreview() {
+        return !encryptFile && key == null && !isPreloadVideoOperation && !preloadFinished;
+    }
+
     protected File getCacheFileFinal() {
         return cacheFileFinal;
     }

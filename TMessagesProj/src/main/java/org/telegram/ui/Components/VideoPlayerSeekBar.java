@@ -105,7 +105,7 @@ public class VideoPlayerSeekBar {
 
     public boolean onTouch(int action, float x, float y) {
         if (action == MotionEvent.ACTION_DOWN) {
-            if (transitionProgress > 0f) {
+            if (transitionProgress > 0f || width <= thumbWidth) {
                 return false;
             }
             int additionWidth = (height - thumbWidth) / 2;
@@ -115,7 +115,7 @@ public class VideoPlayerSeekBar {
                     if (thumbX < 0) {
                         thumbX = 0;
                     } else if (thumbX > width - thumbWidth) {
-                        thumbX = thumbWidth - width;
+                        thumbX = width - thumbWidth;
                     }
                     animatedThumbX = thumbX;
                 }
@@ -142,13 +142,17 @@ public class VideoPlayerSeekBar {
                 } else if (draggingThumbX > width - thumbWidth) {
                     draggingThumbX = width - thumbWidth;
                 }
-                if (delegate != null) {
-                    delegate.onSeekBarContinuousDrag((float) draggingThumbX / (float) (width - thumbWidth));
-                }
+                dispatchPreviewProgress();
                 return true;
             }
         }
         return false;
+    }
+
+    public void dispatchPreviewProgress() {
+        if (pressed && delegate != null && width > thumbWidth) {
+            delegate.onSeekBarContinuousDrag((float) draggingThumbX / (width - thumbWidth));
+        }
     }
 
     public void setColors(int background, int cache, int progress, int circle, int selected, int smallLineColor) {

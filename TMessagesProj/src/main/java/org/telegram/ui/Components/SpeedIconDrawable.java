@@ -44,7 +44,7 @@ public class SpeedIconDrawable extends Drawable implements Drawable.Callback {
 //    private static Locale decimalFormatLocale;
 //    private static DecimalFormat decimalFormat;
     public static String formatNumber(float value) {
-        final float precision = Math.abs(value - .25f) < 0.001f && false ? 100F : 10F;
+        final float precision = Math.abs(value - 1.25f) < 0.001f ? 100F : 10F;
         float roundedValue = Math.round(value * precision) / precision;
         if (roundedValue == (long) roundedValue) {
             return "" + (long) roundedValue;

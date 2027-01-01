@@ -12,13 +12,18 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.media.MediaDataSource;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.LruCache;
 import android.text.TextPaint;
 import android.view.View;
 import android.view.ViewGroup;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.Bitmaps;
+import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
@@ -26,12 +31,13 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -39,18 +45,29 @@ import java.util.Comparator;
 public class VideoSeekPreviewImage extends View implements NotificationCenter.NotificationCenterDelegate {
     public final static boolean IS_YOUTUBE_PREVIEWS_SUPPORTED = true;
 
-    private boolean open;
-    private boolean isQualities;
-    private AnimatedFileDrawable fileDrawable;
-    private long duration;
-    private Uri videoUri;
-    private Runnable loadRunnable;
-    private Runnable progressRunnable;
-    private float pendingProgress;
-    private int currentPixel = -1;
-    private int pixelWidth;
+    private static final DispatchQueue previewQueue = new DispatchQueue("videoSeekPreviewQueue");
+    private static final long NO_FRAME = -1;
+    private static final long FRAME_INTERVAL_MS = 80;
+    // UI thread owns requests/results. The worker owns and serializes decoder access.
+    private final LruCache<Long, Bitmap> frames = new LruCache<>(12);
+    private VideoPlayer sourcePlayer;
+    private MessageObject sourceMessage;
+    private File sourceFile;
+    private TLRPC.Document sourceStream;
+    private int sourceAccount;
+    private long sampleStepMs;
+    private long nextSourceCheckTime;
+    private volatile int sourceGeneration;
+    private long pendingFrameTime = NO_FRAME;
+    private long wantedFrameTime = NO_FRAME;
+    private long shownFrameTime = NO_FRAME;
+    private boolean decodeInFlight;
+    private boolean scrubbing;
     private boolean ready;
-    private Bitmap bitmapToRecycle;
+    private AnimatedFileDrawable legacyDecoder;
+    private MediaMetadataRetriever retriever;
+    private File decoderFile;
+    private boolean tryPlatformDecoder = true;
     private Bitmap bitmapToDraw;
     private Drawable frameDrawable;
 
@@ -59,8 +76,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     private BitmapShader bitmapShader;
-    private RectF dstR = new RectF();
-    private Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint placeholderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private RectF bitmapRect = new RectF();
     private Matrix matrix = new Matrix();
@@ -69,7 +85,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
 
     private PhotoViewerWebView webView;
     private double lastPosition;
-    private boolean isYoutube, drawStoryBoard;
+    private boolean drawStoryBoard;
     private ImageReceiver storyBoardsReceiver;
     private int ytImageX, ytImageY, ytImageWidth, ytImageHeight;
     private final Path ytPath = new Path();
@@ -105,11 +121,12 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         textPaint.setColor(0xffffffff);
 
         delegate = videoSeekPreviewImageDelegate;
+        placeholderPaint.setColor(0xcc111111);
         storyBoardsReceiver = new ImageReceiver();
         storyBoardsReceiver.setParentView(this);
 
         storyBoardsReceiver.setDelegate((imageReceiver, set, thumb, memCache) -> {
-            if (set) {
+            if (set && scrubbing) {
                 if (webView == null && storyBoardMap == null) {
                     return;
                 }
@@ -117,6 +134,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
 
                 if (webView != null) {
                     int imageCount = webView.getYoutubeStoryboardImageCount((int) lastPosition);
+                    if (imageCount <= 0) return;
                     int rows = (int) Math.ceil(imageCount / 5f);
                     int columns = Math.min(imageCount, 5);
 
@@ -150,6 +168,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
                     } else return;
                 }
 
+                if (ytImageWidth <= 0 || ytImageHeight <= 0) return;
                 drawStoryBoard = true;
                 float aspect = (float) ytImageWidth / ytImageHeight;
                 int viewWidth;
@@ -168,6 +187,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
                     setVisibility(VISIBLE);
                     requestLayout();
                 }
+                invalidate();
             }
         });
     }
@@ -184,214 +204,261 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         storyBoardsReceiver.onDetachedFromWindow();
     }
 
-    public void setProgressForYouTube(PhotoViewerWebView webView, float progress, int w) {
+    public void setProgressForYouTube(PhotoViewerWebView webView, float progress, int width) {
+        if (sourcePlayer != null) close();
         this.webView = webView;
-        isYoutube = true;
-        if (storyBoardMapDocId != 0) {
-            storyBoardMapDocId = 0;
-            downloadingStoryBoardMapFilename = null;
-            downloadingStoryboardMapDocument = null;
-            storyBoardMap = null;
-            listen(-1);
-        }
-
-        if (w != 0) {
-            pixelWidth = w;
-            int pixel = (int) (w * progress) / 5;
-            if (currentPixel == pixel) {
-                return;
-            }
-            currentPixel = pixel;
-        }
-        long time = (long) (webView.getVideoDuration() * progress);
-        frameTime = AndroidUtilities.formatShortDuration((int) (time / 1000));
-        timeWidth = (int) Math.ceil(textPaint.measureText(frameTime));
-        invalidate();
-
-        if (progressRunnable != null) {
-            Utilities.globalQueue.cancelRunnable(progressRunnable);
-        }
-
-        lastPosition = progress * webView.getVideoDuration() / 1000.0;
+        scrubbing = true;
+        final long duration = webView.getVideoDuration();
+        if (duration <= 0 || Float.isNaN(progress) || !webView.hasYoutubeStoryboards()) return;
+        final long time = (long) (duration * progress);
+        updateTime(time);
+        lastPosition = time / 1000.0;
         String url = webView.getYoutubeStoryboard((int) lastPosition);
         if (url != null) {
+            drawStoryBoard = false;
             storyBoardsReceiver.setImage(url, null, null, null, 0);
         }
     }
 
-    public void setProgress(MessageObject messageObject, float progress, int w) {
+    public void setProgress(MessageObject message, float progress, long duration, int width) {
+        if (duration <= 0 || Float.isNaN(progress)) return;
         webView = null;
-        isYoutube = false;
-
-        boolean usingStoryboard = false;
+        scrubbing = true;
+        final long time = Math.min(duration - 1, Math.max(0, (long) (duration * progress)));
+        updateTime(time);
         if (storyBoardMap != null) {
-            TLRPC.Document pictureDocument = findDocumentById(messageObject, storyBoardPictureDocId);
-            if (pictureDocument != null) {
-                usingStoryboard = true;
-                lastPosition = progress * duration / 1000.0;
-                storyBoardsReceiver.setImage(ImageLocation.getForDocument(pictureDocument), null, null, null, messageObject, 0);
-            } else {
-                storyBoardsReceiver.setImageBitmap((Drawable) null);
+            TLRPC.Document picture = findDocumentById(message, storyBoardPictureDocId);
+            if (picture != null) {
+                lastPosition = time / 1000.0;
+                storyBoardsReceiver.setImage(ImageLocation.getForDocument(picture), null, null, null, message, 0);
+                if (drawStoryBoard) return;
             }
-        } else {
-            storyBoardsReceiver.setImageBitmap((Drawable) null);
         }
-        drawStoryBoard = usingStoryboard;
+        if (bitmapToDraw == null && getVisibility() != VISIBLE) {
+            showPreviewSize(dp(76), dp(32));  // Time only while waiting for frame data.
+        }
+        if (sourceFile == null && sourceStream == null) return;
+        // Quantize by time, capped to about one sample per four seek-bar pixels.
+        final long step = Math.max(200, duration / Math.max(1, width / 4));
+        final long sampleTime = time / step * step;
+        sampleStepMs = step;
+        if (wantedFrameTime == sampleTime) return;
+        wantedFrameTime = sampleTime;
+        final Bitmap cached = frames.get(sampleTime);
+        if (cached != null) {
+            pendingFrameTime = NO_FRAME;
+            showFrame(cached, sampleTime);
+            return;
+        }
+        if (shownFrameTime != NO_FRAME && Math.abs(shownFrameTime - sampleTime) > Math.max(750, step * 2)) {
+            clearFrame();
+            showPreviewSize(dp(76), dp(32));
+        }
+        pendingFrameTime = sampleTime;
+        requestFrame();
+    }
 
-        if (w != 0) {
-            pixelWidth = w;
-            int pixel = (int) (w * progress) / 5;
-            if (currentPixel == pixel) {
-                return;
-            }
-            currentPixel = pixel;
-        }
-        long time = (long) (duration * progress);
+    private void updateTime(long time) {
         frameTime = AndroidUtilities.formatShortDuration((int) (time / 1000));
         timeWidth = (int) Math.ceil(textPaint.measureText(frameTime));
         invalidate();
-
-        if (progressRunnable != null) {
-            Utilities.globalQueue.cancelRunnable(progressRunnable);
-        }
-        if (usingStoryboard) return;
-        AnimatedFileDrawable file = fileDrawable;
-        if (file != null) {
-            file.resetStream(false);
-        }
-        Utilities.globalQueue.postRunnable(progressRunnable = () -> {
-            if (fileDrawable == null) {
-                pendingProgress = progress;
-                return;
-            }
-            final int bitmapSize = Math.max(200, dp(100));
-            Bitmap bitmap = fileDrawable.getFrameAtTime(time, false);
-//            final long resultedTime = fileDrawable.getProgressMs();
-//            if (Math.abs(time - resultedTime) > Math.max(1500, 0.10f * duration)) {
-//                bitmap = fileDrawable.getFrameAtTime(time, true);
-//            }
-            if (bitmap != null) {
-                int width = bitmap.getWidth();
-                int height = bitmap.getHeight();
-
-                if (width > height) {
-                    float scale = width / (float) bitmapSize;
-                    width = bitmapSize;
-                    height /= scale;
-                } else {
-                    float scale = height / (float) bitmapSize;
-                    height = bitmapSize;
-                    width /= scale;
-                }
-                try {
-                    Bitmap backgroundBitmap = Bitmaps.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                    dstR.set(0, 0, width, height);
-                    Canvas canvas = new Canvas(backgroundBitmap);
-                    canvas.drawBitmap(bitmap, null, dstR, paint);
-                    canvas.setBitmap(null);
-                    bitmap = backgroundBitmap;
-                } catch (Throwable ignore) {
-                    bitmap = null;
-                }
-            }
-            Bitmap bitmapFinal = bitmap;
-            AndroidUtilities.runOnUIThread(() -> {
-                if (bitmapFinal != null) {
-                    if (bitmapToDraw != null) {
-                        if (bitmapToRecycle != null) {
-                            bitmapToRecycle.recycle();
-                        }
-                        bitmapToRecycle = bitmapToDraw;
-                    }
-                    bitmapToDraw = bitmapFinal;
-                    bitmapShader = new BitmapShader(bitmapToDraw, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                    bitmapShader.setLocalMatrix(matrix);
-                    bitmapPaint.setShader(bitmapShader);
-                    invalidate();
-                    final int viewSize = dp(150);
-                    final float bitmapWidth = bitmapFinal.getWidth();
-                    final float bitmapHeight = bitmapFinal.getHeight();
-                    final float aspect = bitmapWidth / bitmapHeight;
-                    final int viewWidth;
-                    final int viewHeight;
-                    if (aspect > 1.0f) {
-                        viewWidth = viewSize;
-                        viewHeight = (int) (viewSize / aspect);
-                    } else {
-                        viewHeight = viewSize;
-                        viewWidth = (int) (viewSize * aspect);
-                    }
-                    ViewGroup.LayoutParams layoutParams = getLayoutParams();
-                    if (getVisibility() != VISIBLE || layoutParams.width != viewWidth || layoutParams.height != viewHeight) {
-                        layoutParams.width = viewWidth;
-                        layoutParams.height = viewHeight;
-                        setVisibility(VISIBLE);
-                        requestLayout();
-                    }
-                }
-                progressRunnable = null;
-            });
-        });
     }
 
-    private static final boolean FORCE_STORYBOARD_EVEN_ON_CACHED = true;
-    public void open(MessageObject messageObject, VideoPlayer videoPlayer) {
-        if (videoPlayer == null) return;
-        final boolean isCached;
-        if (videoPlayer.getQualitiesCount() > 0) {
-            VideoPlayer.VideoUri suitableUri = null;
-            for (int i = 0; i < videoPlayer.getQualitiesCount(); ++i) {
-                final VideoPlayer.Quality q = videoPlayer.getQuality(i);
-                for (final VideoPlayer.VideoUri uri : q.uris) {
-                    if (suitableUri == null || !suitableUri.isCached() && uri.isCached() || (suitableUri.isCached() == uri.isCached()) && uri.width * uri.height < suitableUri.width * suitableUri.height) {
-                        suitableUri = uri;
+    private void requestFrame() {
+        if (decodeInFlight || pendingFrameTime == NO_FRAME || sourceFile == null && sourceStream == null) return;
+        decodeInFlight = true;
+        final int generation = sourceGeneration;
+        final File file = sourceFile;
+        final TLRPC.Document stream = sourceStream;
+        final int account = sourceAccount;
+        final long sampleTime = pendingFrameTime;
+        final int size = Math.min(320, Math.max(160, dp(120)));
+        pendingFrameTime = NO_FRAME;
+        previewQueue.postRunnable(() -> {
+            Bitmap frame = null;
+            try {
+                if (generation == sourceGeneration) {
+                    frame = file != null ? decodeFrame(file, sampleTime, size) : decodeAvailableStreamFrame(account, stream, sampleTime, size);
+                }
+            } catch (RuntimeException | OutOfMemoryError e) {
+                FileLog.e(e);
+            }
+            final Bitmap result = frame;
+            AndroidUtilities.runOnUIThread(() -> {
+                decodeInFlight = false;
+                if (generation == sourceGeneration && result != null) {
+                    frames.put(sampleTime, result);
+                    if (pendingFrameTime == sampleTime) pendingFrameTime = NO_FRAME;
+                    if (scrubbing && !drawStoryBoard && wantedFrameTime != NO_FRAME
+                            && (wantedFrameTime == sampleTime || shownFrameTime != wantedFrameTime
+                            && Math.abs(wantedFrameTime - sampleTime) <= Math.max(250, sampleStepMs))) {
+                        showFrame(result, sampleTime);
                     }
+                } else if (result != null) {
+                    result.recycle();  // Never displayed or added to the cache.
                 }
+                requestFrame();
+            });
+        }, FRAME_INTERVAL_MS);
+    }
+
+    private Bitmap decodeAvailableStreamFrame(int account, TLRPC.Document document, long time, int size) {
+        if (Build.VERSION.SDK_INT < 27) return null;
+        try (MediaDataSource data = FileLoader.getInstance(account).openVideoPreviewSource(document)) {
+            if (data == null) return null;
+            MediaMetadataRetriever decoder = new MediaMetadataRetriever();
+            try {
+                decoder.setDataSource(data);
+                return decoder.getScaledFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
+            } finally {
+                decoder.release();
             }
-            if (suitableUri != null && !suitableUri.isCached()) {
-                final VideoPlayer.Quality q = videoPlayer.getCurrentQuality();
-                if (q != null) {
-                    suitableUri = q.getDownloadUri();
+        } catch (IOException | RuntimeException e) {
+            return null;  // No network wait or seek on the active player.
+        }
+    }
+
+    private Bitmap decodeFrame(File file, long time, int size) {
+        if (!file.equals(decoderFile)) {
+            releaseDecoder();
+            decoderFile = file;
+        }
+        if (Build.VERSION.SDK_INT >= 27 && tryPlatformDecoder) {
+            try {
+                if (retriever == null) {
+                    retriever = new MediaMetadataRetriever();
+                    retriever.setDataSource(file.getAbsolutePath());
                 }
+                Bitmap frame = retriever.getScaledFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
+                if (frame != null) return frame;
+            } catch (RuntimeException e) {
+                // Try the app's decoder if the platform extractor does not support this file.
             }
-            if (suitableUri != null && !suitableUri.isCached()) {
-                // TODO
-                close();
-                return;
+            releaseDecoder();
+            decoderFile = file;
+            tryPlatformDecoder = false;
+        }
+        if (legacyDecoder == null) {
+            legacyDecoder = new AnimatedFileDrawable(file, true, 0, 0, null, null, null, 0, 0, true, null);
+        }
+        final Bitmap frame = legacyDecoder.getFrameAtTime(time, false);
+        if (frame == null) return null;
+        try {
+            final float scale = Math.min(1f, size / (float) Math.max(frame.getWidth(), frame.getHeight()));
+            if (scale == 1f) return frame;
+            return Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(frame.getWidth() * scale)), Math.max(1, Math.round(frame.getHeight() * scale)), true);
+        } finally {
+            if (Math.max(frame.getWidth(), frame.getHeight()) > size) frame.recycle();
+        }
+    }
+
+    private void releaseDecoder() {
+        if (retriever != null) {
+            try {
+                retriever.release();
+            } catch (Exception e) {
+                FileLog.e(e);
             }
-            isCached = suitableUri == null || suitableUri.isCached();
-            open(messageObject, suitableUri);
-        } else {
-            final Uri uri = videoPlayer.getCurrentUri();
-            isCached = uri != null && "file".equalsIgnoreCase(uri.getScheme());
-            open(messageObject, uri);
+            retriever = null;
+        }
+        if (legacyDecoder != null) {
+            legacyDecoder.recycle();
+            legacyDecoder = null;
+        }
+        decoderFile = null;
+        tryPlatformDecoder = true;
+    }
+
+    private void showFrame(Bitmap frame, long time) {
+        bitmapToDraw = frame;
+        shownFrameTime = time;
+        bitmapShader = new BitmapShader(frame, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        bitmapPaint.setShader(bitmapShader);
+        final int size = dp(150);
+        final float scale = size / (float) Math.max(frame.getWidth(), frame.getHeight());
+        showPreviewSize(Math.max(1, Math.round(frame.getWidth() * scale)), Math.max(1, Math.round(frame.getHeight() * scale)));
+        invalidate();
+    }
+
+    private void showPreviewSize(int width, int height) {
+        final ViewGroup.LayoutParams params = getLayoutParams();
+        if (getVisibility() != VISIBLE || params.width != width || params.height != height) {
+            params.width = width;
+            params.height = height;
+            setVisibility(VISIBLE);
+            requestLayout();
+        }
+    }
+
+    private void clearFrame() {
+        bitmapToDraw = null;
+        shownFrameTime = NO_FRAME;
+        bitmapShader = null;
+        bitmapPaint.setShader(null);
+    }
+
+    public void endScrub() {
+        scrubbing = false;
+        pendingFrameTime = wantedFrameTime = NO_FRAME;
+    }
+
+    public void open(MessageObject message, VideoPlayer player) {
+        if (player == null) return;
+        final boolean differentVideo = player != sourcePlayer || message != sourceMessage;
+        if (differentVideo) {
+            close();
+            sourcePlayer = player;
+            sourceMessage = message;
+        }
+        final long now = SystemClock.uptimeMillis();
+        if (now < nextSourceCheckTime) return;
+        nextSourceCheckTime = now + 1000;
+        File file = player.getFile();
+        final Uri uri = player.getCurrentUri();
+        if (file == null && player.getQualitiesCount() > 0 && !scrubbing) {
+            file = player.getLowestFile();
+        }
+        TLRPC.Document stream = null;
+        if (file == null && uri != null && "tg".equalsIgnoreCase(uri.getScheme()) && message != null) {
+            final TLRPC.Document playingDocument = player.getCurrentDocument();
+            final TLRPC.Document document = playingDocument != null ? playingDocument : message.getDocument();
+            if (document != null && String.valueOf(document.id).equals(uri.getQueryParameter("id"))) {
+                final File completed = FileLoader.getInstance(message.currentAccount).getPathToAttach(document, null, false, false);
+                if (completed.isFile()) file = completed;
+                else if (Build.VERSION.SDK_INT >= 27) stream = document;
+            }
+        }
+        if (!Objects.equals(sourceFile, file) || sourceStream != stream) {
+            ++sourceGeneration;
+            sourceFile = file;
+            sourceStream = stream;
+            sourceAccount = message == null ? 0 : message.currentAccount;
+            frames.evictAll();
+            clearFrame();
+            pendingFrameTime = wantedFrameTime = NO_FRAME;
+            previewQueue.postRunnable(this::releaseDecoder);
         }
 
-        final TLRPC.Document storyboardMapDocument = findDocumentByMimeType(messageObject, "application/x-tgstoryboardmap");
-        final long storyBoardMapDocId = (!FORCE_STORYBOARD_EVEN_ON_CACHED && isCached) || storyboardMapDocument == null ? 0 : storyboardMapDocument.id;
-        if (this.storyBoardMapDocId != storyBoardMapDocId) {
-            this.storyBoardMapDocId = storyBoardMapDocId;
+        final TLRPC.Document storyboardMapDocument = findDocumentByMimeType(message, "application/x-tgstoryboardmap");
+        final long mapId = storyboardMapDocument == null ? 0 : storyboardMapDocument.id;
+        if (storyBoardMapDocId != mapId) {
+            storyBoardMapDocId = mapId;
             storyBoardMap = null;
-            if ((FORCE_STORYBOARD_EVEN_ON_CACHED || !isCached) && storyboardMapDocument != null) {
-                File file = FileLoader.getInstance(messageObject.currentAccount).getPathToAttach(storyboardMapDocument);
-                if (file != null && file.exists()) {
-                    downloadingStoryBoardMapFilename = null;
-                    downloadingStoryboardMapDocument = null;
-                    listen(-1);
-                    parseStoryBoardMap(file);
+            if (storyboardMapDocument != null) {
+                final File mapFile = FileLoader.getInstance(message.currentAccount).getPathToAttach(storyboardMapDocument);
+                if (mapFile.isFile()) {
+                    parseStoryBoardMap(mapFile);
                 } else {
-                    final String filename = FileLoader.getAttachFileName(storyboardMapDocument);
-                    downloadingStoryBoardMapFilename = filename;
+                    downloadingStoryBoardMapFilename = FileLoader.getAttachFileName(storyboardMapDocument);
                     downloadingStoryboardMapDocument = storyboardMapDocument;
-                    listen(messageObject.currentAccount);
-                    FileLoader.getInstance(messageObject.currentAccount).loadFile(storyboardMapDocument, messageObject, FileLoader.PRIORITY_NORMAL_UP, 0);
+                    listen(message.currentAccount);
+                    FileLoader.getInstance(message.currentAccount).loadFile(storyboardMapDocument, message, FileLoader.PRIORITY_NORMAL_UP, 0);
                 }
-            } else {
-                downloadingStoryBoardMapFilename = null;
-                downloadingStoryboardMapDocument = null;
-                listen(-1);
-                parseStoryBoardMap(null);
             }
+        }
+        if (!ready) {
+            ready = true;
+            delegate.onReady();
         }
     }
 
@@ -436,9 +503,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             storyBoardMap = null;
             return;
         }
-        try {
-            RandomAccessFile ram = new RandomAccessFile(file, "r");
-
+        try (RandomAccessFile ram = new RandomAccessFile(file, "r")) {
             long picId = 0;
             int frameWidth = 0;
             int frameHeight = 0;
@@ -472,111 +537,8 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         }
     }
 
-    public void open(MessageObject messageObject, VideoPlayer.VideoUri qualityUri) {
-        if (qualityUri == null) return;
-        if (qualityUri.uri.equals(videoUri)) return;
-        if (open) {
-            close();
-        }
-        isQualities = true;
-        videoUri = qualityUri.uri;
-        Utilities.globalQueue.postRunnable(loadRunnable = () -> {
-            if (qualityUri.isCached()) {
-                fileDrawable = new AnimatedFileDrawable(new File(qualityUri.uri.getPath()), true, 0, 0, null, null, null, 0, 0, true, null);
-            } else {
-                int currentAccount = UserConfig.selectedAccount;
-                try {
-                    currentAccount = Utilities.parseInt(qualityUri.uri.getQueryParameter("account"));
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-                Object parentObject = null;
-                try {
-                    parentObject = FileLoader.getInstance(currentAccount).getParentObject(Utilities.parseInt(qualityUri.uri.getQueryParameter("rid")));
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-                final TLRPC.Document document = qualityUri.document;
-                String path;
-                final String name = FileLoader.getAttachFileName(document);
-                if (FileLoader.getInstance(currentAccount).isLoadingFile(name)) {
-                    path = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp").getAbsolutePath();
-                } else {
-                    path = FileLoader.getInstance(currentAccount).getPathToAttach(document, false).getAbsolutePath();
-                }
-
-                fileDrawable = new AnimatedFileDrawable(new File(path), true, document.size, FileLoader.PRIORITY_NORMAL, document, null, parentObject, 0, currentAccount, true, null);
-            }
-            duration = fileDrawable.getDurationMs();
-            if (pendingProgress != 0.0f) {
-                setProgress(messageObject, pendingProgress, pixelWidth);
-                pendingProgress = 0.0f;
-            }
-            AndroidUtilities.runOnUIThread(() -> {
-                open = true;
-                loadRunnable = null;
-                if (fileDrawable != null) {
-                    ready = true;
-                    delegate.onReady();
-                }
-            });
-        });
-    }
-
-    public void open(MessageObject messageObject, Uri uri) {
-        if (uri == null || uri.equals(videoUri)) {
-            return;
-        }
-        if (open) {
-            close();
-        }
-        isQualities = false;
-        videoUri = uri;
-        Utilities.globalQueue.postRunnable(loadRunnable = () -> {
-            String scheme = uri.getScheme();
-            String path;
-            if ("tg".equals(scheme)) {
-                int currentAccount = Utilities.parseInt(uri.getQueryParameter("account"));
-                final Object parentObject = FileLoader.getInstance(currentAccount).getParentObject(Utilities.parseInt(uri.getQueryParameter("rid")));
-                final TLRPC.TL_document document = new TLRPC.TL_document();
-                document.access_hash = Utilities.parseLong(uri.getQueryParameter("hash"));
-                document.id = Utilities.parseLong(uri.getQueryParameter("id"));
-                document.size = Utilities.parseLong(uri.getQueryParameter("size"));
-                document.dc_id = Utilities.parseInt(uri.getQueryParameter("dc"));
-                document.mime_type = uri.getQueryParameter("mime");
-                document.file_reference = Utilities.hexToBytes(uri.getQueryParameter("reference"));
-                final TLRPC.TL_documentAttributeFilename filename = new TLRPC.TL_documentAttributeFilename();
-                filename.file_name = uri.getQueryParameter("name");
-                document.attributes.add(filename);
-                document.attributes.add(new TLRPC.TL_documentAttributeVideo());
-                final String name = FileLoader.getAttachFileName(document);
-                if (FileLoader.getInstance(currentAccount).isLoadingFile(name)) {
-                    path = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp").getAbsolutePath();
-                } else {
-                    path = FileLoader.getInstance(currentAccount).getPathToAttach(document, false).getAbsolutePath();
-                }
-                fileDrawable = new AnimatedFileDrawable(new File(path), true, document.size, FileLoader.PRIORITY_NORMAL, document, null, parentObject, 0, currentAccount, true, null);
-            } else {
-                path = uri.getPath();
-                fileDrawable = new AnimatedFileDrawable(new File(path), true, 0, 0, null, null, null, 0, 0, true, null);
-            }
-            duration = fileDrawable.getDurationMs();
-            if (pendingProgress != 0.0f) {
-                setProgress(messageObject, pendingProgress, pixelWidth);
-                pendingProgress = 0.0f;
-            }
-            AndroidUtilities.runOnUIThread(() -> {
-                open = true;
-                loadRunnable = null;
-                if (fileDrawable != null) {
-                    ready = true;
-                    delegate.onReady();
-                }
-            });
-        });
-    }
-
     public static TLRPC.Document findDocumentByMimeType(MessageObject messageObject, final String mimeType) {
+        if (messageObject == null) return null;
         final TLRPC.MessageMedia media = MessageObject.getMedia(messageObject);
         if (media == null) return null;
         if (media.document != null && mimeType.equalsIgnoreCase(media.document.mime_type))
@@ -590,6 +552,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     }
 
     public static TLRPC.Document findDocumentById(MessageObject messageObject, final long id) {
+        if (messageObject == null) return null;
         final TLRPC.MessageMedia media = MessageObject.getMedia(messageObject);
         if (media == null) return null;
         if (media.document != null && media.document.id == id)
@@ -612,16 +575,9 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         return ready;
     }
 
-    public boolean isOpen() {
-        return open;
-    }
-
     @Override
     protected void onDraw(Canvas canvas) {
-        if (bitmapToRecycle != null) {
-            bitmapToRecycle.recycle();
-            bitmapToRecycle = null;
-        }
+        if (frameTime == null) return;
         if (drawStoryBoard) {
             canvas.save();
             ytPath.rewind();
@@ -649,51 +605,35 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             frameDrawable.draw(canvas);
 
             canvas.drawText(frameTime, (getMeasuredWidth() - timeWidth) / 2f, getMeasuredHeight() - dp(9), textPaint);
+        } else {
+            bitmapRect.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
+            canvas.drawRoundRect(bitmapRect, dp(6), dp(6), placeholderPaint);
+            canvas.drawText(frameTime, (getMeasuredWidth() - timeWidth) / 2f, getMeasuredHeight() - dp(9), textPaint);
         }
     }
 
     public void close() {
-        if (loadRunnable != null) {
-            Utilities.globalQueue.cancelRunnable(loadRunnable);
-            loadRunnable = null;
-        }
-        if (progressRunnable != null) {
-            Utilities.globalQueue.cancelRunnable(progressRunnable);
-            progressRunnable = null;
-        }
-        AnimatedFileDrawable drawable = fileDrawable;
-        if (drawable != null) {
-            drawable.resetStream(true);
-        }
-        Utilities.globalQueue.postRunnable(() -> {
-            pendingProgress = 0.0f;
-            if (fileDrawable != null) {
-                fileDrawable.recycle();
-                fileDrawable = null;
-            }
-        });
+        endScrub();
+        ++sourceGeneration;
+        sourcePlayer = null;
+        sourceMessage = null;
+        sourceFile = null;
+        sourceStream = null;
+        nextSourceCheckTime = 0;
+        previewQueue.postRunnable(this::releaseDecoder);
+        frames.evictAll();
+        clearFrame();
         setVisibility(INVISIBLE);
-        /*if (bitmapToDraw != null) {
-            if (bitmapToRecycle != null) {
-                bitmapToRecycle.recycle();
-            }
-            bitmapToRecycle = bitmapToDraw;
-        }*/
-        bitmapToDraw = null;
-        bitmapShader = null;
-        invalidate();
-
-        currentPixel = -1;
-        videoUri = null;
         ready = false;
-        open = false;
-
-        if (storyBoardMapDocId != 0) {
-            storyBoardMapDocId = 0;
-            downloadingStoryBoardMapFilename = null;
-            downloadingStoryboardMapDocument = null;
-            storyBoardMap = null;
-            listen(-1);
-        }
+        frameTime = null;
+        webView = null;
+        drawStoryBoard = false;
+        storyBoardMapDocId = 0;
+        downloadingStoryBoardMapFilename = null;
+        downloadingStoryboardMapDocument = null;
+        storyBoardMap = null;
+        listen(-1);
+        storyBoardsReceiver.setImageBitmap((Drawable) null);
+        invalidate();
     }
 }

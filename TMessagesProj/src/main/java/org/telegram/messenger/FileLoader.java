@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import android.media.MediaDataSource;
 import android.text.TextUtils;
 import android.util.SparseArray;
 
@@ -21,6 +22,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -722,6 +724,39 @@ public class FileLoader extends BaseController {
             return true;
         }
         return false;
+    }
+
+    /** A read-only view of bytes already available to the active progressive video download. */
+    public MediaDataSource openVideoPreviewSource(TLRPC.Document document) throws IOException {
+        if (document == null || document.size <= 0) return null;
+        final FileLoadOperation operation = loadOperationPaths.get(getAttachFileName(document));
+        if (operation == null || !operation.canReadVideoPreview()) return null;
+        final File file = operation.getCurrentFile();
+        if (file == null || !file.isFile()) return null;
+        final RandomAccessFile input = new RandomAccessFile(file, "r");
+        final long total = document.size;
+        return new MediaDataSource() {
+            @Override
+            public synchronized int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
+                if (size == 0) return 0;
+                if (position >= total) return -1;
+                final int requested = (int) Math.min(size, total - position);
+                final int available = (int) operation.getDownloadedLengthFromOffset(position, requested)[0];
+                if (available <= 0) throw new IOException("Preview range not downloaded");
+                input.seek(position);
+                return input.read(buffer, offset, available);
+            }
+
+            @Override
+            public long getSize() {
+                return total;
+            }
+
+            @Override
+            public synchronized void close() throws IOException {
+                input.close();
+            }
+        };
     }
 
     public FileLoadOperation findLoadOperationByRequestToken(final int requestToken) {

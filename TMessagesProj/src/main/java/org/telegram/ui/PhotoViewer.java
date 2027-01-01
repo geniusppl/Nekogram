@@ -116,6 +116,7 @@ import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.OverScroller;
 import android.widget.Scroller;
 import android.widget.Space;
@@ -969,6 +970,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private Runnable onUserLeaveHintListener = this::onUserLeaveHint;
 
     private float currentVideoSpeed;
+    private TextView bottomVideoSpeedButton;
+    private PopupMenu bottomVideoSpeedMenu;
+    private VideoPlayer holdSpeedPlayer;
+    private float speedBeforeHold;
+    private boolean consumeVideoTouches;
+    private VideoPlayer nativeTapPlayer;
 
     private long lastPhotoSetTime;
 
@@ -1050,6 +1057,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         public void run() {
             if (videoPlayerControlVisible && isPlaying && !ApplicationLoader.mainInterfacePaused) {
                 if (menuItem != null && menuItem.isSubMenuShowing() || videoItem != null && videoItem.isSubMenuShowing()) {
+                    return;
+                }
+                if (bottomVideoSpeedMenu != null || holdSpeedPlayer != null || videoPlayerSeekbar.isDragging()) {
                     return;
                 }
                 if (captionScrollView != null && captionScrollView.getScrollY() != 0) {
@@ -3620,6 +3630,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         private int parentHeight;
 
         private int lastTimeWidth;
+
+        private int speedButtonWidth() {
+            return bottomVideoSpeedButton != null && bottomVideoSpeedButton.getVisibility() != GONE ? dp(52) : 0;
+        }
         private FloatValueHolder timeValue = new FloatValueHolder(0);
         private SpringAnimation timeSpring = new SpringAnimation(timeValue)
                 .setSpring(new SpringForce(0)
@@ -3633,7 +3647,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         extraWidth = 0;
                     }
 
-                    videoPlayerSeekbar.setSize((int) (getMeasuredWidth() - dp(2 + 14) - value - extraWidth), getMeasuredHeight());
+                    videoPlayerSeekbar.setSize((int) (getMeasuredWidth() - dp(2 + 14) - value - extraWidth - speedButtonWidth()), getMeasuredHeight());
                 });
 
         public VideoPlayerControlFrameLayout(@NonNull Context context) {
@@ -3643,10 +3657,16 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            if (progress < 1f) {
+            boolean wasDragging = videoPlayerSeekbar.isDragging();
+            if (progress < 1f && !wasDragging) {
                 return false;
             }
-            if (videoPlayerSeekbar.onTouch(event.getAction(), event.getX() - dp(2), event.getY())) {
+            if (videoPlayerSeekbar.onTouch(event.getActionMasked(), event.getX() - dp(2), event.getY())) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    videoPlayerSeekbar.dispatchPreviewProgress();
+                } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    endVideoSeekPreview();
+                }
                 getParent().requestDisallowInterceptTouchEvent(true);
                 videoPlayerSeekbarView.invalidate();
                 return true;
@@ -3688,6 +3708,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 extraWidth = 0;
                 layoutParams.rightMargin = dp(12);
             }
+            if (bottomVideoSpeedButton != null) {
+                LayoutParams speedParams = (LayoutParams) bottomVideoSpeedButton.getLayoutParams();
+                speedParams.rightMargin = dp(extraWidth > 0 ? 48 : 4);
+                layoutParams.rightMargin += speedButtonWidth();
+            }
             ignoreLayout = false;
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             long duration;
@@ -3716,7 +3741,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 timeSpring.getSpring().setFinalPosition(size);
                 timeSpring.start();
             } else {
-                videoPlayerSeekbar.setSize(getMeasuredWidth() - dp(2 + 14) - size - extraWidth, getMeasuredHeight());
+                videoPlayerSeekbar.setSize(getMeasuredWidth() - dp(2 + 14) - size - extraWidth - speedButtonWidth(), getMeasuredHeight());
                 timeValue.setValue(size);
             }
             lastTimeWidth = size;
@@ -3749,6 +3774,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         private void onProgressChanged(float progress) {
             videoPlayerTime.setAlpha(progress);
             exitFullscreenButton.setAlpha(progress);
+            updateBottomVideoSpeedButton();
             if (seekBarTransitionEnabled) {
                 videoPlayerTime.setPivotX(videoPlayerTime.getWidth());
                 videoPlayerTime.setPivotY(videoPlayerTime.getHeight());
@@ -5929,7 +5955,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         videoItem.setMenuXOffset(dp(3));
 
         speedItem = new ActionBarMenuSlider.SpeedSlider(activityContext, resourcesProvider);
-        speedItem.setStops(new float[]{0.5f, 1.0f, 1.5f, 2.0f, 2.5f});
+        speedItem.setStops(new float[]{0.5f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f});
         speedItem.setMinimumWidth(AndroidUtilities.dp(196));
         speedItem.setDrawShadow(false);
         speedItem.setBackgroundColor(0xff222222);
@@ -8704,6 +8730,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
         speedItem.setSpeed(currentVideoSpeed, animated);
         chooseSpeedLayout.update(currentVideoSpeed, isFinal);
+        if (bottomVideoSpeedButton != null) {
+            final String label = SpeedIconDrawable.formatNumber(currentVideoSpeed) + "x";
+            bottomVideoSpeedButton.setText(label);
+            bottomVideoSpeedButton.setContentDescription(getString(R.string.VideoPlayerSpeed) + ": " + label);
+        }
     }
 
     private void chooseQuality(int qualityIndex) {
@@ -9204,6 +9235,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void switchToPip() {
+        cancelVideoHold();
         if (videoPlayer == null || !textureUploaded || changingTextureView || switchingInlineMode || isInline) {
             return;
         }
@@ -9710,7 +9742,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private void updateVideoSeekPreviewPosition() {
         int x = videoPlayerSeekbar.getThumbX() + dp(2) - videoPreviewFrame.getMeasuredWidth() / 2;
         int min = dp(10);
-        int max = videoPlayerControlFrameLayout.getMeasuredWidth() - dp(10) - videoPreviewFrame.getMeasuredWidth() / 2;
+        int max = Math.max(min, videoPlayerControlFrameLayout.getMeasuredWidth() - dp(10) - videoPreviewFrame.getMeasuredWidth());
         if (x < min) {
             videoPreviewFrame.setPivotX(Utilities.clamp(videoPreviewFrame.getMeasuredWidth() / 2f - (min - x), videoPreviewFrame.getMeasuredWidth(), 0));
             x = min;
@@ -9753,6 +9785,55 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         videoPreviewFrameAnimation.start();
     }
 
+    private void endVideoSeekPreview() {
+        needShowOnReady = false;
+        videoPreviewFrame.endScrub();
+        showVideoSeekPreviewPosition(false);
+    }
+
+    private boolean hasNativeVideoControls() {
+        return videoPlayer != null && videoPlayerControlVisible && !isCurrentVideo && !inPreview
+                && (photoViewerWebView == null || !photoViewerWebView.isControllable())
+                && currentEditMode == EDIT_MODE_NONE && !isInline && !pipPrimaryHidden
+                && !centerImageIsLivePhoto && !CastSync.isActive()
+                && (currentMessageObject == null || !currentMessageObject.isLivePhoto() && !currentMessageObject.isSponsored());
+    }
+
+    private void updateBottomVideoSpeedButton() {
+        if (bottomVideoSpeedButton == null) return;
+        final boolean available = hasNativeVideoControls();
+        final float progress = videoPlayerControlFrameLayout.getProgress();
+        bottomVideoSpeedButton.setVisibility(!available ? View.GONE : progress > 0f ? View.VISIBLE : View.INVISIBLE);
+        bottomVideoSpeedButton.setAlpha(progress);
+        bottomVideoSpeedButton.setEnabled(available && isActionBarVisible && progress >= 1f);
+    }
+
+    private void showBottomVideoSpeedMenu() {
+        if (!hasNativeVideoControls() || bottomVideoSpeedMenu != null) return;
+        final VideoPlayer player = videoPlayer;
+        final Context context = new ContextThemeWrapper(bottomVideoSpeedButton.getContext(), android.R.style.Theme_Material);
+        final PopupMenu popup = new PopupMenu(context, bottomVideoSpeedButton, Gravity.RIGHT);
+        final float[] speeds = {1f, 1.25f, 1.5f, 2f, 3f};
+        for (int i = 0; i < speeds.length; ++i) {
+            popup.getMenu().add(1, i, i, SpeedIconDrawable.formatNumber(speeds[i]) + "x")
+                    .setChecked(Math.abs(speeds[i] - currentVideoSpeed) < 0.001f);
+        }
+        popup.getMenu().setGroupCheckable(1, true, true);
+        popup.setOnMenuItemClickListener(item -> {
+            if (videoPlayer == player && hasNativeVideoControls()) {
+                chooseSpeed(speeds[item.getItemId()], true, false);
+            }
+            return true;
+        });
+        popup.setOnDismissListener(menu -> {
+            if (bottomVideoSpeedMenu == menu) bottomVideoSpeedMenu = null;
+            if (videoPlayer == player && isVisible && isPlaying && isActionBarVisible) scheduleActionBarHide();
+        });
+        AndroidUtilities.cancelRunOnUIThread(hideActionBarRunnable);
+        bottomVideoSpeedMenu = popup;
+        popup.show();
+    }
+
     private void createVideoControlsInterface() {
         videoPlayerControlFrameLayout = new VideoPlayerControlFrameLayout(containerView.getContext());
         containerView.addView(videoPlayerControlFrameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.LEFT));
@@ -9768,10 +9849,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     if (duration == C.TIME_UNSET) {
                         seekToProgressPending = progress;
                     } else {
-                        seekVideoOrWebTo((int) (progress * duration));
+                        seekVideoOrWebTo((long) (progress * duration));
                     }
-                    showVideoSeekPreviewPosition(false);
-                    needShowOnReady = false;
+                    endVideoSeekPreview();
                 }
             }
 
@@ -9780,7 +9860,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 if (photoViewerWebView != null && photoViewerWebView.isYouTube() && videoPreviewFrame != null) {
                     videoPreviewFrame.setProgressForYouTube(photoViewerWebView, progress, videoPlayerSeekbar.getWidth());
                 } else if (videoPlayer != null && videoPreviewFrame != null) {
-                    videoPreviewFrame.setProgress(currentMessageObject, progress, videoPlayerSeekbar.getWidth());
+                    if (!inPreview && videoTimelineViewContainer.getVisibility() == View.VISIBLE) {
+                        progress = videoTimelineView.getLeftProgress() + (videoTimelineView.getRightProgress() - videoTimelineView.getLeftProgress()) * progress;
+                    }
+                    videoPreviewFrame.open(currentMessageObject, videoPlayer);
+                    videoPreviewFrame.setProgress(currentMessageObject, progress, getVideoDuration(), videoPlayerSeekbar.getWidth());
+                } else {
+                    return;
                 }
                 showVideoSeekPreviewPosition(true);
                 updateVideoSeekPreviewPosition();
@@ -9823,7 +9909,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         videoPlayerSeekbar.setDelegate(seekBarDelegate);
 
         videoPreviewFrame = new VideoSeekPreviewImage(containerView.getContext(), () -> {
-            if (needShowOnReady) {
+            if (needShowOnReady && videoPlayerSeekbar.isDragging()) {
                 showVideoSeekPreviewPosition(true);
             }
         }) {
@@ -9858,6 +9944,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         exitFullscreenButton.setBackground(Theme.createSelectorDrawable(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR));
         exitFullscreenButton.setVisibility(View.INVISIBLE);
         videoPlayerControlFrameLayout.addView(exitFullscreenButton, LayoutHelper.createFrame(48, 48, Gravity.TOP | Gravity.RIGHT));
+
+        bottomVideoSpeedButton = new TextView(containerView.getContext());
+        bottomVideoSpeedButton.setTextColor(Color.WHITE);
+        bottomVideoSpeedButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        bottomVideoSpeedButton.setGravity(Gravity.CENTER);
+        bottomVideoSpeedButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), 0x22000000, 0x44FFFFFF));
+        bottomVideoSpeedButton.setOnClickListener(view -> showBottomVideoSpeedMenu());
+        bottomVideoSpeedButton.setVisibility(View.GONE);
+        videoPlayerControlFrameLayout.addView(bottomVideoSpeedButton, LayoutHelper.createFrame(48, 48, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
         exitFullscreenButton.setOnClickListener(v -> {
             if (parentActivity == null) {
                 return;
@@ -10938,6 +11033,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
 
         inPreview = preview;
+        updateBottomVideoSpeedButton();
     }
 
     public void checkFullscreenButton() {
@@ -11107,6 +11203,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void releasePlayer(boolean onClose) {
+        cancelVideoHold();
+        if (bottomVideoSpeedMenu != null) bottomVideoSpeedMenu.dismiss();
         playerCaptionsQualityUri = null;
         AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
         if (playerCaptions != null) {
@@ -11147,7 +11245,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             orientationEventListener = null;
         }
 
+        endVideoSeekPreview();
         videoPreviewFrame.close();
+        updateBottomVideoSpeedButton();
         toggleMiniProgress(false, false);
         pipAvailable = false;
         playerInjected = false;
@@ -11206,6 +11306,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 videoPlayerControlAnimator.cancel();
             }
             videoPlayerControlVisible = visible;
+            if (!visible) endVideoSeekPreview();
+            updateBottomVideoSpeedButton();
 
             if (animated) {
                 if (visible) {
@@ -13556,6 +13658,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
         }
         isActionBarVisible = show;
+        updateBottomVideoSpeedButton();
+        if (!show) endVideoSeekPreview();
 
         if (photoViewerWebView != null) {
             photoViewerWebView.setTouchDisabled(isActionBarVisible);
@@ -15965,7 +16069,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     });
                 }
             }
+            cancelVideoHold();
+            if (bottomVideoSpeedMenu != null) bottomVideoSpeedMenu.dismiss();
             currentMessageObject = newMessageObject;
+            if (!sameImage && newMessageObject != null) {
+                SharedPreferences speeds = ApplicationLoader.applicationContext.getSharedPreferences("playback_speed", Activity.MODE_PRIVATE);
+                currentVideoSpeed = speeds.getFloat("speed" + newMessageObject.getDialogId() + "_" + newMessageObject.getId(), 1f);
+            }
             if (newMessageObject != null) {
                 newMessageObject.openedInViewer = true;
             }
@@ -16010,6 +16120,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 menuItem.setSubItemShown(gallery_menu_create_sticker, !noforwards && currentMessageObject != null && currentMessageObject.isPhoto() && !currentMessageObject.isLivePhoto());
                 menuItem.checkHideMenuItem();
             }
+            setMenuItemIcon(false, true);
             updateQualityItems();
         } else if (!secureDocuments.isEmpty()) {
             if (index < 0 || index >= secureDocuments.size()) {
@@ -19113,6 +19224,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     public void onConfigurationChanged(Configuration newConfig) {}
 
     public void onPause() {
+        cancelVideoHold();
         if (currentAnimation != null) {
             closePhoto(false, false);
             return;
@@ -19256,6 +19368,18 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     Runnable longPressRunnable = this::onLongPress;
 
     private boolean onTouchEvent(MotionEvent ev) {
+        final int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) consumeVideoTouches = false;
+        if (consumeVideoTouches) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                cancelVideoHold();
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) consumeVideoTouches = false;
+            return true;
+        }
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_DOWN) {
+            AndroidUtilities.cancelRunOnUIThread(longPressRunnable);
+        }
         lastX = ev.getX();
         if (currentEditMode == EDIT_MODE_PAINT && animationStartTime != 0 && (ev.getActionMasked() == MotionEvent.ACTION_DOWN || ev.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN)) {
             if (ev.getPointerCount() >= 2) {
@@ -19299,6 +19423,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
 
         if (currentEditMode == EDIT_MODE_NONE && sendPhotoType != SELECT_TYPE_AVATAR && ev.getPointerCount() == 1 && gestureDetector.onTouchEvent(ev)) {
+            if (consumeVideoTouches) {
+                cancelVideoGestureDetector(ev.getEventTime());
+                return true;
+            }
             if (doubleTap) {
                 doubleTap = false;
                 moving = false;
@@ -21024,7 +21152,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public boolean onDown(MotionEvent e) {
-        if (!doubleTap && checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1]) {
+        nativeTapPlayer = hasNativeVideoControls() ? videoPlayer : null;
+        if (nativeTapPlayer == null && !doubleTap && checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1]) {
             float x = e.getX();
             int side = Math.min(135, containerView.getMeasuredWidth() / 8);
             if (x < side) {
@@ -21044,6 +21173,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public boolean canDoubleTap(MotionEvent e) {
+        if (hasNativeVideoControls()) return true;
         if (checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1]) {
             float x = e.getX();
             int side = Math.min(135, containerView.getMeasuredWidth() / 8);
@@ -21071,6 +21201,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public boolean onSingleTapUp(MotionEvent e) {
+        if (hasNativeVideoControls() && doubleTapEnabled) return false;
         if (!canZoom && !doubleTapEnabled) {
             return onSingleTapConfirmed(e);
         }
@@ -21100,7 +21231,38 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     }
 
+    private void cancelVideoGestureDetector(long eventTime) {
+        MotionEvent cancel = MotionEvent.obtain(eventTime, eventTime, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        gestureDetector.onTouchEvent(cancel);
+        cancel.recycle();
+    }
+
+    private void cancelVideoHold() {
+        AndroidUtilities.cancelRunOnUIThread(longPressRunnable);
+        if (holdSpeedPlayer == null) return;
+        final VideoPlayer player = holdSpeedPlayer;
+        holdSpeedPlayer = null;
+        player.setPlaybackSpeed(speedBeforeHold);
+        seekSpeedDrawable.setShown(false, true);
+        containerView.invalidate();
+    }
+
     public void onLongPress() {
+        if (hasNativeVideoControls()) {
+            if (nativeTapPlayer != videoPlayer || !videoPlayer.isPlaying() || discardTap || animationInProgress != 0 || animationStartTime != 0
+                    || moving || zooming || draggingDown || changingPage) return;
+            holdSpeedPlayer = videoPlayer;
+            speedBeforeHold = videoPlayer.getPlaybackSpeed();
+            videoPlayer.setPlaybackSpeed(2f);
+            consumeVideoTouches = true;
+            discardTap = true;
+            hidePressedDrawables();
+            cancelVideoGestureDetector(SystemClock.uptimeMillis());
+            seekSpeedDrawable.setSpeed(2f, false);
+            seekSpeedDrawable.setShown(true, true);
+            containerView.invalidate();
+            return;
+        }
         if (videoPlayer != null && scale <= 1.35f) {
             long current = videoPlayer.getCurrentPosition();
             long total = videoPlayer.getDuration();
@@ -21142,8 +21304,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public boolean onSingleTapConfirmed(MotionEvent e) {
-        if (discardTap) {
+        if (discardTap || !isVisible) {
             return false;
+        }
+        if (nativeTapPlayer != null && nativeTapPlayer != videoPlayer) return false;
+        if (hasNativeVideoControls()) {
+            toggleActionBar(!isActionBarVisible, true);
+            return true;
         }
         float x = e.getX();
         float y = e.getY();
@@ -21276,6 +21443,30 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     @Override
     public boolean onDoubleTap(MotionEvent e) {
+        if (hasNativeVideoControls()) {
+            consumeVideoTouches = true;
+            hidePressedDrawables();
+            if (nativeTapPlayer != videoPlayer) return true;
+            final int zone = VideoPlaybackGestures.zone(e.getX(), getContainerViewWidth());
+            if (zone == 0) {
+                manuallyPaused = true;
+                toggleVideoPlayer();
+            } else {
+                final long current = videoPlayer.getCurrentPosition();
+                final long duration = videoPlayer.getDuration();
+                final long target = VideoPlaybackGestures.seekTarget(current, duration, zone);
+                if (target != current) {
+                    videoForwardDrawable.setOneShootAnimation(true);
+                    videoForwardDrawable.setLeftSide(zone < 0);
+                    videoForwardDrawable.addTime(Math.abs(target - current));
+                    seekVideoOrWebTo(target);
+                    videoPlayerSeekbar.setProgress(target / (float) duration, true);
+                    videoPlayerSeekbarView.invalidate();
+                    containerView.invalidate();
+                }
+            }
+            return true;
+        }
         if ((videoPlayer != null || photoViewerWebView != null && photoViewerWebView.isControllable()) && videoPlayerControlVisible) {
             long current = getCurrentVideoPosition();
             long total = getVideoDuration();
