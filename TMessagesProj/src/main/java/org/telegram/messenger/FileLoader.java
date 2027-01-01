@@ -726,8 +726,15 @@ public class FileLoader extends BaseController {
         return false;
     }
 
-    /** A read-only view of bytes already available to the active progressive video download. */
-    public MediaDataSource openVideoPreviewSource(TLRPC.Document document) throws IOException {
+    // Only marks preview requests as streamed reads. Nothing waits on this callback.
+    private static final FileLoadOperationStream videoPreviewListener = () -> {};
+
+    /**
+     * A read-only view of the active progressive video download. With a null fetch it only reads
+     * bytes already on disk. Otherwise it asks that same download for the missing chunk and waits.
+     * It never starts, resumes or re-prioritizes a download.
+     */
+    public MediaDataSource openVideoPreviewSource(TLRPC.Document document, VideoPreviewRanges.Fetch fetch) throws IOException {
         if (document == null || document.size <= 0) return null;
         final FileLoadOperation operation = loadOperationPaths.get(getAttachFileName(document));
         if (operation == null || !operation.canReadVideoPreview()) return null;
@@ -735,14 +742,30 @@ public class FileLoader extends BaseController {
         if (file == null || !file.isFile()) return null;
         final RandomAccessFile input = new RandomAccessFile(file, "r");
         final long total = document.size;
+        final long deadline = System.nanoTime() + 10_000_000_000L;
+        final VideoPreviewRanges.Range range = new VideoPreviewRanges.Range() {
+            @Override
+            public int available(long position, int size) {
+                return (int) operation.getDownloadedLengthFromOffset(position, size)[0];
+            }
+
+            @Override
+            public void request(long position) {
+                fileLoaderQueue.postRunnable(() -> {
+                    if (loadOperationPaths.get(operation.getFileName()) == operation && operation.canReadVideoPreview()
+                            && operation.wasStarted() && !operation.isPaused()) {
+                        operation.start(videoPreviewListener, position, true);
+                    }
+                });
+            }
+        };
         return new MediaDataSource() {
             @Override
             public synchronized int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
                 if (size == 0) return 0;
                 if (position >= total) return -1;
                 final int requested = (int) Math.min(size, total - position);
-                final int available = (int) operation.getDownloadedLengthFromOffset(position, requested)[0];
-                if (available <= 0) throw new IOException("Preview range not downloaded");
+                final int available = VideoPreviewRanges.await(range, fetch, position, requested, deadline);
                 input.seek(position);
                 return input.read(buffer, offset, available);
             }

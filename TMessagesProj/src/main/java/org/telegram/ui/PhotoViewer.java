@@ -13,6 +13,8 @@ import static org.telegram.messenger.AndroidUtilities.dpf2;
 import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.ui.Components.VideoLevelOverlayView;
+import android.content.res.Resources;
 import android.Manifest;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -976,6 +978,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private float speedBeforeHold;
     private boolean consumeVideoTouches;
     private VideoPlayer nativeTapPlayer;
+    // Level drag: 0 none, -1 brightness (left), 1 volume (right).
+    private int levelCandidate;
+    private boolean levelActive;
+    private float levelDownX, levelDownY, levelStartY, levelStartValue;
+    private VideoLevelOverlayView videoLevelOverlay;
 
     private long lastPhotoSetTime;
 
@@ -9236,6 +9243,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     private void switchToPip() {
         cancelVideoHold();
+        endVideoLevelDrag();
+        restoreVideoBrightness();
         if (videoPlayer == null || !textureUploaded || changingTextureView || switchingInlineMode || isInline) {
             return;
         }
@@ -11204,6 +11213,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     private void releasePlayer(boolean onClose) {
         cancelVideoHold();
+        endVideoLevelDrag();
         if (bottomVideoSpeedMenu != null) bottomVideoSpeedMenu.dismiss();
         playerCaptionsQualityUri = null;
         AndroidUtilities.cancelRunOnUIThread(retryPlayerCaptionsVideo);
@@ -18529,6 +18539,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
         isVisibleOrAnimating = false;
         openedFullScreenVideo = false;
+        endVideoLevelDrag();
+        restoreVideoBrightness();
         try {
             if (visibleDialog != null) {
                 visibleDialog.dismiss();
@@ -19069,6 +19081,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
         removeObservers();
         releasePlayer(false);
+        restoreVideoBrightness();
         try {
             if (windowView.getParent() != null) {
                 WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
@@ -19225,6 +19238,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     public void onPause() {
         cancelVideoHold();
+        endVideoLevelDrag();
         if (currentAnimation != null) {
             closePhoto(false, false);
             return;
@@ -19369,7 +19383,21 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     private boolean onTouchEvent(MotionEvent ev) {
         final int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) consumeVideoTouches = false;
+        if (action == MotionEvent.ACTION_DOWN) {
+            consumeVideoTouches = false;
+            levelActive = false;
+            levelCandidate = 0;
+        }
+        if (levelActive) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                updateVideoLevel(ev.getY());
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                endVideoLevelDrag();
+                // Swallow the rest of this touch.
+                if (action == MotionEvent.ACTION_POINTER_DOWN) consumeVideoTouches = true;
+            }
+            return true;
+        }
         if (consumeVideoTouches) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
                 cancelVideoHold();
@@ -19434,6 +19462,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 checkMinMax(false);
                 return true;
             }
+        }
+
+        if (handleVideoLevelStart(ev)) {
+            return true;
         }
 
         if (tooltip != null) {
@@ -21235,6 +21267,122 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         MotionEvent cancel = MotionEvent.obtain(eventTime, eventTime, MotionEvent.ACTION_CANCEL, 0, 0, 0);
         gestureDetector.onTouchEvent(cancel);
         cancel.recycle();
+    }
+
+    private boolean handleVideoLevelStart(MotionEvent ev) {
+        final int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (hasNativeVideoControls() && scale <= 1.01f && ev.getPointerCount() == 1
+                    && VideoPlaybackGestures.inLevelArea(ev.getY(), containerView.getMeasuredHeight(),
+                    AndroidUtilities.statusBarHeight + dp(32), AndroidUtilities.navigationBarHeight + dp(56))) {
+                levelCandidate = VideoPlaybackGestures.zone(ev.getX(), getContainerViewWidth());
+                levelDownX = ev.getX();
+                levelDownY = ev.getY();
+            }
+            return false;
+        }
+        if (action != MotionEvent.ACTION_MOVE || ev.getPointerCount() != 1) {
+            levelCandidate = 0;
+            return false;
+        }
+        if (levelCandidate == 0) return false;
+        if (moving || zooming || draggingDown || changingPage || scale > 1.01f || !hasNativeVideoControls()) {
+            levelCandidate = 0;
+            return false;
+        }
+        final float dx = ev.getX() - levelDownX;
+        final float dy = ev.getY() - levelDownY;
+        if (!VideoPlaybackGestures.isLevelDrag(dx, dy, Math.max(touchSlop, dp(16)))) {
+            // A drag that started sideways belongs to paging.
+            if (Math.abs(dx) > dp(24)) levelCandidate = 0;
+            return false;
+        }
+        levelActive = true;
+        levelStartY = ev.getY();
+        levelStartValue = levelCandidate < 0 ? currentVideoBrightness() : currentVideoVolume();
+        canDragDown = false;
+        discardTap = true;
+        hidePressedDrawables();
+        AndroidUtilities.cancelRunOnUIThread(longPressRunnable);
+        cancelVideoGestureDetector(ev.getEventTime());
+        showVideoLevel(levelStartValue);
+        return true;
+    }
+
+    private void updateVideoLevel(float y) {
+        final float fullRange = Math.max(dp(200), getContainerViewHeight() * 0.6f);
+        final float level = VideoPlaybackGestures.level(levelStartValue, levelStartY - y, fullRange);
+        if (levelCandidate < 0) {
+            setVideoBrightness(level);
+            showVideoLevel(level);
+        } else {
+            final AudioManager audio = (AudioManager) ApplicationLoader.applicationContext.getSystemService(Context.AUDIO_SERVICE);
+            final int min = minMusicVolume(audio);
+            final int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, VideoPlaybackGestures.volumeStep(level, min, max), 0);
+            } catch (SecurityException e) {
+                FileLog.e(e);  // Do Not Disturb can forbid some changes.
+            }
+            showVideoLevel(currentVideoVolume());
+        }
+    }
+
+    private static int minMusicVolume(AudioManager audio) {
+        return Build.VERSION.SDK_INT >= 28 ? audio.getStreamMinVolume(AudioManager.STREAM_MUSIC) : 0;
+    }
+
+    private float currentVideoVolume() {
+        final AudioManager audio = (AudioManager) ApplicationLoader.applicationContext.getSystemService(Context.AUDIO_SERVICE);
+        final int min = minMusicVolume(audio);
+        final int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return max <= min ? 0f : (audio.getStreamVolume(AudioManager.STREAM_MUSIC) - min) / (float) (max - min);
+    }
+
+    private float currentVideoBrightness() {
+        if (windowLayoutParams.screenBrightness >= 0f) return windowLayoutParams.screenBrightness;
+        // Starting point only. Some vendors use a wider range than 255.
+        final int id = Resources.getSystem().getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android");
+        final int max = id != 0 ? Resources.getSystem().getInteger(id) : 255;
+        final int value = Settings.System.getInt(ApplicationLoader.applicationContext.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, max / 2);
+        return Utilities.clamp(value / (float) Math.max(1, max), 1f, 0.01f);
+    }
+
+    /** Applies to this viewer's window only. The system setting is never written. */
+    private void setVideoBrightness(float value) {
+        windowLayoutParams.screenBrightness = value < 0f ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, value);
+        try {
+            if (windowView != null && windowView.getParent() != null && parentActivity != null) {
+                WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
+                wm.updateViewLayout(windowView, windowLayoutParams);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void restoreVideoBrightness() {
+        if (windowLayoutParams != null && windowLayoutParams.screenBrightness >= 0f) {
+            setVideoBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+        }
+    }
+
+    private void showVideoLevel(float level) {
+        if (videoLevelOverlay == null) {
+            videoLevelOverlay = new VideoLevelOverlayView(containerView.getContext());
+            containerView.addView(videoLevelOverlay, LayoutHelper.createFrame(200, 44, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 96, 0, 0));
+        }
+        if (videoLevelOverlay.getVisibility() != View.VISIBLE) videoLevelOverlay.bringToFront();
+        final int icon = levelCandidate < 0
+                ? level < 0.5f ? R.drawable.msg_brightness_low : R.drawable.msg_brightness_high
+                : level <= 0f ? R.drawable.msg_voice_muted : R.drawable.msg_voice_unmuted;
+        videoLevelOverlay.show(icon, level);
+    }
+
+    private void endVideoLevelDrag() {
+        levelActive = false;
+        levelCandidate = 0;
+        if (videoLevelOverlay != null) videoLevelOverlay.hideSoon();
     }
 
     private void cancelVideoHold() {

@@ -32,12 +32,13 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.VideoPreviewPlaylist;
+import org.telegram.messenger.VideoPreviewRanges;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -48,18 +49,39 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     private static final DispatchQueue previewQueue = new DispatchQueue("videoSeekPreviewQueue");
     private static final long NO_FRAME = -1;
     private static final long FRAME_INTERVAL_MS = 80;
+    // The finger must rest this long before missing data is requested.
+    private static final long FETCH_DELAY_MS = 200;
     // UI thread owns requests/results. The worker owns and serializes decoder access.
     private final LruCache<Long, Bitmap> frames = new LruCache<>(12);
     private VideoPlayer sourcePlayer;
     private MessageObject sourceMessage;
-    private File sourceFile;
-    private TLRPC.Document sourceStream;
+    // Immutable snapshot, best first. All entries are renditions of the same video.
+    private ArrayList<Source> sources = new ArrayList<>();
     private int sourceAccount;
     private long sampleStepMs;
     private long nextSourceCheckTime;
     private volatile int sourceGeneration;
     private long pendingFrameTime = NO_FRAME;
-    private long wantedFrameTime = NO_FRAME;
+    private volatile long wantedFrameTime = NO_FRAME;
+    private boolean pendingFetch;
+    // Worker thread only.
+    private String playlistPath;
+    private VideoPreviewPlaylist playlist;
+
+    private static final class Source {
+        final File file;               // Complete local file, or null.
+        final TLRPC.Document stream;   // Read through its running download, or null.
+        final File manifest;           // HLS playlist of a fragmented rendition, or null.
+        final boolean needsManifest;   // Seeking the whole file would give wrong frames.
+
+        Source(File file, TLRPC.Document stream, File manifest, boolean needsManifest) {
+            this.file = file;
+            this.stream = stream;
+            this.manifest = manifest;
+            this.needsManifest = needsManifest;
+        }
+    }
+
     private long shownFrameTime = NO_FRAME;
     private boolean decodeInFlight;
     private boolean scrubbing;
@@ -111,6 +133,13 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     public interface VideoSeekPreviewImageDelegate {
         void onReady();
     }
+
+    private final Runnable fetchRunnable = () -> {
+        if (!scrubbing || drawStoryBoard || wantedFrameTime == NO_FRAME || shownFrameTime == wantedFrameTime) return;
+        pendingFrameTime = wantedFrameTime;
+        pendingFetch = true;
+        requestFrame();
+    };
 
     public VideoSeekPreviewImage(Context context, VideoSeekPreviewImageDelegate videoSeekPreviewImageDelegate) {
         super(context);
@@ -237,13 +266,15 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         if (bitmapToDraw == null && getVisibility() != VISIBLE) {
             showPreviewSize(dp(76), dp(32));  // Time only while waiting for frame data.
         }
-        if (sourceFile == null && sourceStream == null) return;
+        if (sources.isEmpty()) return;
         // Quantize by time, capped to about one sample per four seek-bar pixels.
         final long step = Math.max(200, duration / Math.max(1, width / 4));
         final long sampleTime = time / step * step;
         sampleStepMs = step;
         if (wantedFrameTime == sampleTime) return;
         wantedFrameTime = sampleTime;
+        AndroidUtilities.cancelRunOnUIThread(fetchRunnable);
+        pendingFetch = false;
         final Bitmap cached = frames.get(sampleTime);
         if (cached != null) {
             pendingFrameTime = NO_FRAME;
@@ -265,23 +296,33 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     }
 
     private void requestFrame() {
-        if (decodeInFlight || pendingFrameTime == NO_FRAME || sourceFile == null && sourceStream == null) return;
+        if (decodeInFlight || pendingFrameTime == NO_FRAME || sources.isEmpty()) return;
         decodeInFlight = true;
         final int generation = sourceGeneration;
-        final File file = sourceFile;
-        final TLRPC.Document stream = sourceStream;
+        final ArrayList<Source> snapshot = sources;
         final int account = sourceAccount;
         final long sampleTime = pendingFrameTime;
+        final long tolerance = sampleStepMs * 2;
+        final boolean fetch = pendingFetch;
         final int size = Math.min(320, Math.max(160, dp(120)));
         pendingFrameTime = NO_FRAME;
+        pendingFetch = false;
         previewQueue.postRunnable(() -> {
+            // Stop waiting as soon as the finger lifts, moves elsewhere or the video changes.
+            final VideoPreviewRanges.Fetch wanted = !fetch ? null : () -> {
+                final long now = wantedFrameTime;
+                return generation != sourceGeneration || now == NO_FRAME || Math.abs(now - sampleTime) > tolerance;
+            };
             Bitmap frame = null;
-            try {
-                if (generation == sourceGeneration) {
-                    frame = file != null ? decodeFrame(file, sampleTime, size) : decodeAvailableStreamFrame(account, stream, sampleTime, size);
+            for (int i = 0; i < snapshot.size() && frame == null && generation == sourceGeneration; ++i) {
+                final Source source = snapshot.get(i);
+                if (fetch && source.stream == null) continue;
+                try {
+                    frame = decodeSource(account, source, sampleTime, size, wanted);
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    FileLog.e(e, false);
                 }
-            } catch (RuntimeException | OutOfMemoryError e) {
-                FileLog.e(e);
+                if (fetch) break;  // Ask one download only, the playing rendition when known.
             }
             final Bitmap result = frame;
             AndroidUtilities.runOnUIThread(() -> {
@@ -296,16 +337,54 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
                     }
                 } else if (result != null) {
                     result.recycle();  // Never displayed or added to the cache.
+                } else if (!fetch && generation == sourceGeneration && scrubbing && wantedFrameTime == sampleTime
+                        && hasStreamSource(snapshot)) {
+                    AndroidUtilities.cancelRunOnUIThread(fetchRunnable);
+                    AndroidUtilities.runOnUIThread(fetchRunnable, FETCH_DELAY_MS);
                 }
                 requestFrame();
             });
-        }, FRAME_INTERVAL_MS);
+        }, fetch ? 0 : FRAME_INTERVAL_MS);
     }
 
-    private Bitmap decodeAvailableStreamFrame(int account, TLRPC.Document document, long time, int size) {
-        if (Build.VERSION.SDK_INT < 27) return null;
-        try (MediaDataSource data = FileLoader.getInstance(account).openVideoPreviewSource(document)) {
-            if (data == null) return null;
+    private static boolean hasStreamSource(ArrayList<Source> list) {
+        for (Source source : list) {
+            if (source.stream != null) return true;
+        }
+        return false;
+    }
+
+    private Bitmap decodeSource(int account, Source source, long time, int size, VideoPreviewRanges.Fetch fetch) throws IOException {
+        final VideoPreviewPlaylist hls = readPlaylist(source.manifest);
+        if (hls == null) {
+            if (source.needsManifest && (source.manifest == null || !source.manifest.isFile())) return null;
+            if (source.file != null) return decodeFrame(source.file, time, size);
+        }
+        Bitmap frame = null;
+        if (Build.VERSION.SDK_INT >= 27) {
+            try {
+                frame = decodeData(account, source, hls, time, size, fetch);
+            } catch (IOException | RuntimeException e) {
+                if (hls == null || source.file == null) throw e;
+            }
+        }
+        if (frame == null && hls != null && source.file != null) {
+            // The app's decoder can seek a complete fragmented file if the platform cannot read the clip.
+            if (!source.file.equals(decoderFile)) {
+                releaseDecoder();
+                decoderFile = source.file;
+            }
+            tryPlatformDecoder = false;
+            frame = decodeFrame(source.file, time, size);
+        }
+        return frame;
+    }
+
+    private Bitmap decodeData(int account, Source source, VideoPreviewPlaylist hls, long time, int size, VideoPreviewRanges.Fetch fetch) throws IOException {
+        final MediaDataSource base = source.file != null ? openFile(source.file)
+                : FileLoader.getInstance(account).openVideoPreviewSource(source.stream, fetch);
+        if (base == null) return null;
+        try (MediaDataSource data = hls == null ? base : join(base, hls.rangesFor(time))) {
             MediaMetadataRetriever decoder = new MediaMetadataRetriever();
             try {
                 decoder.setDataSource(data);
@@ -313,9 +392,74 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             } finally {
                 decoder.release();
             }
-        } catch (IOException | RuntimeException e) {
-            return null;  // No network wait or seek on the active player.
         }
+    }
+
+    private VideoPreviewPlaylist readPlaylist(File file) {
+        if (file == null || !file.isFile() || file.length() > 2 * 1024 * 1024) return null;
+        if (file.getPath().equals(playlistPath)) return playlist;
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            final byte[] bytes = new byte[(int) input.length()];
+            input.readFully(bytes);
+            playlist = VideoPreviewPlaylist.parse(new String(bytes, "UTF-8"));
+            playlistPath = file.getPath();
+            return playlist;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static MediaDataSource openFile(File file) throws IOException {
+        final RandomAccessFile input = new RandomAccessFile(file, "r");
+        return new MediaDataSource() {
+            @Override
+            public synchronized int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
+                if (size == 0) return 0;
+                if (position >= input.length()) return -1;
+                input.seek(position);
+                return input.read(buffer, offset, size);
+            }
+
+            @Override
+            public long getSize() throws IOException {
+                return input.length();
+            }
+
+            @Override
+            public void close() throws IOException {
+                input.close();
+            }
+        };
+    }
+
+    /** Presents the given ranges of base, back to back, as one small file. */
+    private static MediaDataSource join(MediaDataSource base, long[][] ranges) {
+        return new MediaDataSource() {
+            @Override
+            public int readAt(long position, byte[] buffer, int offset, int size) throws IOException {
+                if (size == 0) return 0;
+                int total = 0;
+                // Some extractors treat a short read as an error, so continue across ranges.
+                while (total < size) {
+                    final long[] mapped = VideoPreviewPlaylist.map(ranges, position + total);
+                    if (mapped == null) break;
+                    final int read = base.readAt(mapped[0], buffer, offset + total, (int) Math.min(size - total, mapped[1]));
+                    if (read <= 0) break;
+                    total += read;
+                }
+                return total == 0 ? -1 : total;
+            }
+
+            @Override
+            public long getSize() {
+                return VideoPreviewPlaylist.size(ranges);
+            }
+
+            @Override
+            public void close() throws IOException {
+                base.close();
+            }
+        };
     }
 
     private Bitmap decodeFrame(File file, long time, int size) {
@@ -400,6 +544,8 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
     public void endScrub() {
         scrubbing = false;
         pendingFrameTime = wantedFrameTime = NO_FRAME;
+        pendingFetch = false;
+        AndroidUtilities.cancelRunOnUIThread(fetchRunnable);
     }
 
     public void open(MessageObject message, VideoPlayer player) {
@@ -413,31 +559,11 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         final long now = SystemClock.uptimeMillis();
         if (now < nextSourceCheckTime) return;
         nextSourceCheckTime = now + 1000;
-        File file = player.getFile();
-        final Uri uri = player.getCurrentUri();
-        if (file == null && player.getQualitiesCount() > 0 && !scrubbing) {
-            file = player.getLowestFile();
-        }
-        TLRPC.Document stream = null;
-        if (file == null && uri != null && "tg".equalsIgnoreCase(uri.getScheme()) && message != null) {
-            final TLRPC.Document playingDocument = player.getCurrentDocument();
-            final TLRPC.Document document = playingDocument != null ? playingDocument : message.getDocument();
-            if (document != null && String.valueOf(document.id).equals(uri.getQueryParameter("id"))) {
-                final File completed = FileLoader.getInstance(message.currentAccount).getPathToAttach(document, null, false, false);
-                if (completed.isFile()) file = completed;
-                else if (Build.VERSION.SDK_INT >= 27) stream = document;
-            }
-        }
-        if (!Objects.equals(sourceFile, file) || sourceStream != stream) {
-            ++sourceGeneration;
-            sourceFile = file;
-            sourceStream = stream;
-            sourceAccount = message == null ? 0 : message.currentAccount;
-            frames.evictAll();
-            clearFrame();
-            pendingFrameTime = wantedFrameTime = NO_FRAME;
-            previewQueue.postRunnable(this::releaseDecoder);
-        }
+        sourceAccount = message == null ? 0 : message.currentAccount;
+        final boolean hadSources = !sources.isEmpty();
+        sources = findSources(message, player);
+        // Data may have arrived for a drag that started before any source existed.
+        if (!hadSources && !sources.isEmpty()) wantedFrameTime = NO_FRAME;
 
         final TLRPC.Document storyboardMapDocument = findDocumentByMimeType(message, "application/x-tgstoryboardmap");
         final long mapId = storyboardMapDocument == null ? 0 : storyboardMapDocument.id;
@@ -460,6 +586,64 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             ready = true;
             delegate.onReady();
         }
+    }
+
+    private ArrayList<Source> findSources(MessageObject message, VideoPlayer player) {
+        final ArrayList<Source> result = new ArrayList<>();
+        final int account = message == null ? 0 : message.currentAccount;
+        final TLRPC.Document playing = player.getCurrentDocument();
+        if (player.getQualitiesCount() > 0) {
+            // A quality playlist has no single current URI, so look at each rendition.
+            final ArrayList<VideoPlayer.VideoUri> renditions = new ArrayList<>();
+            for (int i = 0; i < player.getQualitiesCount(); ++i) {
+                renditions.addAll(player.getQuality(i).uris);
+            }
+            Collections.sort(renditions, Comparator.comparingLong(v -> (long) v.width * v.height));
+            final ArrayList<Source> streams = new ArrayList<>();
+            for (VideoPlayer.VideoUri video : renditions) {
+                if (video.document == null) continue;
+                if (!video.isCached()) video.updateCached(true);
+                final File manifest = findManifest(account, video);
+                final boolean needsManifest = video.manifestDocument != null && !video.original;
+                if (video.isCached()) {
+                    result.add(new Source(new File(video.uri.getPath()), null, manifest, needsManifest));
+                } else if (Build.VERSION.SDK_INT >= 27) {
+                    final Source source = new Source(null, video.document, manifest, needsManifest);
+                    if (playing != null && playing.id == video.document.id) {
+                        streams.add(0, source);
+                        if (manifest == null && video.manifestDocument != null) {
+                            // A few kilobytes of text. Needed to seek this rendition.
+                            FileLoader.getInstance(account).loadFile(video.manifestDocument, message, FileLoader.PRIORITY_NORMAL, 0);
+                        }
+                    } else if (FileLoader.getInstance(account).isLoadingFile(FileLoader.getAttachFileName(video.document))) {
+                        streams.add(source);
+                    }
+                }
+            }
+            result.addAll(streams);
+            return result;
+        }
+        File file = player.getFile();
+        final Uri uri = player.getCurrentUri();
+        TLRPC.Document stream = null;
+        if (file == null && uri != null && "tg".equalsIgnoreCase(uri.getScheme()) && message != null) {
+            final TLRPC.Document document = playing != null ? playing : message.getDocument();
+            if (document != null && String.valueOf(document.id).equals(uri.getQueryParameter("id"))) {
+                final File completed = FileLoader.getInstance(account).getPathToAttach(document, null, false, false);
+                if (completed.isFile()) file = completed;
+                else if (Build.VERSION.SDK_INT >= 27) stream = document;
+            }
+        }
+        if (file != null || stream != null) result.add(new Source(file, stream, null, false));
+        return result;
+    }
+
+    private static File findManifest(int account, VideoPlayer.VideoUri video) {
+        if (video.manifestDocument == null) return null;
+        File file = FileLoader.getInstance(account).getPathToAttach(video.manifestDocument, null, false, true);
+        if (file != null && file.isFile()) return file;
+        file = FileLoader.getInstance(account).getPathToAttach(video.manifestDocument, null, true, true);
+        return file != null && file.isFile() ? file : null;
     }
 
     private int listeningCurrentAccount = -1;
@@ -617,8 +801,7 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
         ++sourceGeneration;
         sourcePlayer = null;
         sourceMessage = null;
-        sourceFile = null;
-        sourceStream = null;
+        sources = new ArrayList<>();
         nextSourceCheckTime = 0;
         previewQueue.postRunnable(this::releaseDecoder);
         frames.evictAll();
